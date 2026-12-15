@@ -7,7 +7,8 @@ $zip = Join-Path $case 'release'
 $target = Join-Path $case 'Test [VODKA]'
 $installer = Join-Path $zip 'Install.ps1'
 $player = 'mods\Plexify\Player.dll'
-$desktop = 'mods\Plexify\Spotify.exe'
+$desktop = 'mods\Plexify\Sixify.exe'
+$spotifyDesktop = 'mods\Plexify\Spotify.exe'
 $oldDesktop = 'mods\Plexify\Plexify.exe'
 $prototype = 'mods\Spotify\Spotify.exe'
 $example = 'mods\Plexify\plex.txt.example'
@@ -50,7 +51,7 @@ try {
     Write-PlexifyFixture $target 'vodka.exe' 'placeholder'
     Assert-PlexifyFailure 'plex.txt.example'
     Write-PlexifyFixture $zip $example 'template 1'
-    Assert-PlexifyFailure 'Spotify.exe'
+    Assert-PlexifyFailure 'Sixify.exe'
     Write-PlexifyFixture $zip $desktop 'desktop 1'
     & $installer -VodkaDir $target -WhatIf | Out-Null
     if (Test-Path -LiteralPath "$target\mods") { throw 'Preview made changes.' }
@@ -63,8 +64,11 @@ try {
     Assert-PlexifyFile $target $example 'template 1'
 
     Write-PlexifyFixture $target $oldDesktop 'former desktop'
+    Write-PlexifyFixture $target $spotifyDesktop 'Spotify desktop'
     Write-PlexifyFixture $target $prototype 'unrelated player'
     Write-PlexifyFixture $target $settings 'local settings'
+    Write-PlexifyFixture $target 'mods\Plexify\settings.txt' 'theme and volume'
+    Write-PlexifyFixture $target 'mods\Plexify\queue.txt' 'queue'
     Write-PlexifyFixture $target 'mods\Plexify\preferences.bin' 'local preferences'
     Write-PlexifyFixture $target 'mods\Digamma\Player.dll' 'existing emulator'
     Write-PlexifyFixture $target 'mods\PlexVideo\Player.dll' 'existing video'
@@ -82,8 +86,9 @@ try {
     Assert-PlexifyFile $target $plugin 'first'
     Assert-PlexifyFile $target $player 'player 1'
     Assert-PlexifyFile $target $oldDesktop 'former desktop'
+    Assert-PlexifyFile $target $spotifyDesktop 'Spotify desktop'
     # Stand in for a known release only inside the disposable ZIP.
-    $old = '949A826DE8617FB2A6CD49C5239FBC9BD882511A442BD8C06C1FE30550F293C3'
+    $old = '1DE10854B435C068F155E8331CC889FFA641CF524F29D2E153AF752A94F43EBB'
     $digest = (Get-FileHash -LiteralPath (Join-Path $target $plugin)).Hash
     [IO.File]::WriteAllText($installer, [IO.File]::ReadAllText($installer).Replace($old, $digest))
     # The last move fails after all other originals have been backed up.
@@ -96,6 +101,7 @@ try {
     Assert-PlexifyFile $target 'mods\Plexify.dll' 'old dll'
     Assert-PlexifyFile $target 'mods\Digamma.asi' 'old asi'
     Assert-PlexifyFile $target $oldDesktop 'former desktop'
+    Assert-PlexifyFile $target $spotifyDesktop 'Spotify desktop'
     Assert-PlexifyFile $target $prototype 'unrelated player'
 
     & $installer -VodkaDir $target | Out-Null
@@ -107,6 +113,8 @@ try {
     Assert-PlexifyFile $backup $player 'player 1'
     Assert-PlexifyFile $backup $desktop 'desktop 1'
     Assert-PlexifyFile $backup $oldDesktop 'former desktop'
+    Assert-PlexifyFile $backup $spotifyDesktop 'Spotify desktop'
+    if (Test-Path -LiteralPath (Join-Path $target $spotifyDesktop)) { throw 'Spotify desktop still installed.' }
     if (Test-Path -LiteralPath (Join-Path $target $oldDesktop)) { throw 'Old desktop still installed.' }
     Assert-PlexifyFile $target $prototype 'unrelated player'
     Assert-PlexifyFile $backup $example 'template 1'
@@ -122,6 +130,8 @@ try {
     Assert-PlexifyFile $target $desktop 'desktop 2'
     Assert-PlexifyFile $target $example 'template 2'
     Assert-PlexifyFile $target $settings 'local settings'
+    Assert-PlexifyFile $target 'mods\Plexify\settings.txt' 'theme and volume'
+    Assert-PlexifyFile $target 'mods\Plexify\queue.txt' 'queue'
     Assert-PlexifyFile $target 'mods\Plexify\preferences.bin' 'local preferences'
     Assert-PlexifyFile $target 'mods\Digamma\Player.dll' 'existing emulator'
     Assert-PlexifyFile $target 'mods\PlexVideo\Player.dll' 'existing video'

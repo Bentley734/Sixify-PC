@@ -8,8 +8,8 @@ param(
 
 $ErrorActionPreference = 'Stop'
 # Keep the script ASCII for Windows PowerShell 5.1.
-$displayName = "Spoti$([char]0x03DD)y"
-# Shared renderer builds from Digamma PC, Spotify and Plex releases.
+$displayName = 'Sixify'
+# Shared renderer builds from previous emulator, music and video releases.
 # A different local build could be newer or customized. Leave it untouched.
 $previousRenderers = @(
     '7C23485475E8C70D4EBE727BA48FC259C10638DE776A3ADD90A61E0425BAB376' # Digamma 0.5.1
@@ -19,6 +19,7 @@ $previousRenderers = @(
     '8241BE8308426DCD4E9F5FD6971E23B3BF2AEF6A0FBA8549E0B8ABD04B8A2FF3' # Theme update
     '2FF1B9B919A858A04EAF9794D8B5C2BAD079367D19C9C2DE772996894F6046FE' # Plex Video
     '949A826DE8617FB2A6CD49C5239FBC9BD882511A442BD8C06C1FE30550F293C3' # Plex 0.1.1
+    '1DE10854B435C068F155E8331CC889FFA641CF524F29D2E153AF752A94F43EBB' # Digamma 0.5.4, Spotify 0.1.1, Plex 0.1.2
 )
 
 function Get-PlexifyDigest([string]$Path) {
@@ -65,8 +66,8 @@ foreach ($folder in $folders) {
 
 # Exactly one phone renderer. Keep the Digamma entry point and both players'
 # data. Legacy Plexify/Digamma hosts are backed up outside mods.
-$package = @('mods\Plexify\Player.dll','mods\Plexify\plex.txt.example','mods\Plexify\Spotify.exe','mods\Digamma.dll')
-$conflicts = @('mods\Plexify\Plexify.exe','mods\Plexify.dll','mods\Digamma.asi')
+$package = @('mods\Plexify\Player.dll','mods\Plexify\plex.txt.example','mods\Plexify\Sixify.exe','mods\Digamma.dll')
+$conflicts = @('mods\Plexify\Spotify.exe','mods\Plexify\Plexify.exe','mods\Plexify.dll','mods\Digamma.asi')
 if (Test-Path -LiteralPath (Join-Path $root 'mods\Spotify.dll')) {
     throw "Another phone renderer (Spotify.dll) is installed. Disable it outside mods before installing $displayName."
 }
@@ -168,4 +169,4 @@ if (!(Test-Path -LiteralPath (Join-Path $root 'mods\Plexify\plex.txt') -PathType
     !(Test-Path -LiteralPath (Join-Path $root 'mods\Spotify\plex.txt') -PathType Leaf)) {
     Write-Output 'Copy mods\Plexify\plex.txt.example to mods\Plexify\plex.txt and set your Plex URL and token.'
 }
-Write-Output "Enable Digamma.dll in VODKA. Open Spotify from its sunset icon. Music plays through Windows."
+Write-Output "Enable Digamma.dll in VODKA. Open $displayName from its iFruit icon. Music plays through Windows."

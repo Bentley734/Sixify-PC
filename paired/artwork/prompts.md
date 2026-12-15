@@ -26,7 +26,7 @@ Use case: style-transfer, color variants of one graphic asset. Input image is th
 
 ## Music and video artwork
 
-The original Spotify and Plex palm icons are the Vice Pink variants in `icons/spotify` and `icons/plex`. The other seven variants of each were made with ImageGen using the originals and the corresponding Digamma menu palettes. The icon importer keeps the discs at the same size, removes exterior padding and prepares the native textures. The splash renderer uses the actual PC menu backgrounds and adds app-specific lettering, a waveform for Spotify and a filmstrip for Plex.
+The original Sixify and Netsix palm icons are the Vice Pink variants in `icons/spotify` and `icons/plex`. The other seven variants of each were made with ImageGen using the originals and the corresponding Digamma menu palettes. The icon importer keeps the discs at the same size, removes exterior padding and prepares the native textures. The splash renderer uses the actual PC menu backgrounds and adds app-specific lettering, a waveform for Sixify and a filmstrip for Netsix.
 
 To refresh prepared assets after changing the artwork, run these commands from `paired` with the sibling Digamma PC source tree and its LLVM-MinGW tools. Normal builds use the prepared assets.
 

@@ -1,4 +1,4 @@
-/* Spotiϝy for iFruit. SPDX-License-Identifier: GPL-3.0-or-later */
+/* Sixify for iFruit. SPDX-License-Identifier: GPL-3.0-or-later */
 #pragma once
 #include "player.h"
 

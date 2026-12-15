@@ -29,7 +29,7 @@ pub unsafe fn install(base: usize, size: usize) {
         Ok(()) => {
             phone_screen::set_feature_enabled(true);
             player::start_background_thread();
-            phone_screen::diag_log("Shared Digamma, Spotify and Plex phone renderer ready");
+            phone_screen::diag_log("Shared Digamma, Sixify and Netsix phone renderer ready");
         }
         Err(e) => phone_screen::diag_log(&format!("hooks::install FAILED: {e:#}")),
     }

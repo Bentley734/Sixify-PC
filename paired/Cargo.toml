@@ -1,6 +1,6 @@
 [package]
 name = "larp-phone-web"
-description = "Shared VODKA phone host for Digamma, Spotiϝy and Plex. Adapted from Digamma and larp-phone-mod."
+description = "Shared VODKA phone host for Digamma, Sixify and Netsix. Adapted from Digamma and larp-phone-mod."
 version = "1.0.1"
 edition = "2024"
 license = "GPL-3.0-only"

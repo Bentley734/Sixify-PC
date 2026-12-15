@@ -41,6 +41,8 @@ class Plex(BaseHTTPRequestHandler):
     def do_GET(self):
         url = urlsplit(self.path)
         if (self.headers.get("X-Plex-Token") != "local-test" or "local-test" in self.path
+                or self.headers.get("X-Plex-Product") != "Sixify"
+                or self.headers.get("X-Plex-Client-Identifier") != "plexify-pc"
                 or url.path not in self.routes
                 or (url.path.endswith("/all") and parse_qs(url.query).get("type") != ["10"])):
             self.send_error(400)

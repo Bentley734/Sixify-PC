@@ -1,4 +1,4 @@
-"""Build Spotiϝy for iFruit as a VODKA mod and standalone Windows player. Python 3.10+ and Pillow."""
+"""Build Sixify for iFruit as a VODKA mod and standalone Windows player. Python 3.10+ and Pillow."""
 from argparse import ArgumentParser
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -29,6 +29,8 @@ def header_pixels(theme):
 
 
 FLAGS = ["-std=c11", "-O2", "-Wall", "-Wextra", "-Werror", "-fms-extensions", "-I."]
+# Netsix also builds Player.dll. Keep its PE timestamp stable across installers.
+LINK = ["-s", "-Wl,--no-insert-timestamp"]
 UI = ["-lgdi32", "-lxinput1_4"]
 ART = ["-lole32", "-lwindowscodecs"]
 
@@ -95,7 +97,7 @@ def screenshots(folder):
         sheet("icon-picker" if page == "icon" else page, [[f"{page}-{i}" for i in indices] for indices in ((0, 2, 4, 5), (1, 3, 6, 7))])
     sheet("preview", [["now-7", "library-4", "settings-3"]])
     sheet("screens", [["empty-0", "queue-0", "keyboard-0", "search-0"]])
-    sheet("spotify", [["now-7", "library-7", "settings-7", "volume-7"]])
+    sheet("sixify", [["now-7", "library-7", "settings-7", "volume-7"]])
 
 
 def tests(cc):
@@ -126,9 +128,9 @@ def tests(cc):
 
 
 def package():
-    zip_path = BUILD / "Spotify-PC-v0.1.1-win64.zip"
+    zip_path = BUILD / "Sixify-PC-v0.1.2-win64.zip"
     with ZipFile(zip_path, "w", ZIP_DEFLATED, compresslevel=9) as archive:
-        for path in [BUILD / "mods/Digamma.dll", DATA / "Player.dll", DATA / "Spotify.exe",
+        for path in [BUILD / "mods/Digamma.dll", DATA / "Player.dll", DATA / "Sixify.exe",
                      DATA / "plex.txt.example"]:
             archive.write(path, path.relative_to(BUILD))
         for name in ("Install.ps1", "README.md", "NOTICE.txt", "LICENSE"):
@@ -187,9 +189,9 @@ def main():
         path = BUILD / (item + ".o")
         run(cc, *FLAGS, "-c", item + ".c", "-o", path)
         objects.append(path)
-    run(cc, "-shared", "-s", *objects, "-o", DATA / "Player.dll", "-Wl,--out-implib,build/player.a",
+    run(cc, "-shared", *LINK, *objects, "-o", DATA / "Player.dll", "-Wl,--out-implib,build/player.a",
         *UI, *ART, "-lwinhttp", "-lwinmm")
-    run(cc, *FLAGS, "-s", "desktop.c", "build/player.a", "build/icon.o", "-o", DATA / "Spotify.exe",
+    run(cc, *FLAGS, *LINK, "desktop.c", "build/player.a", "build/icon.o", "-o", DATA / "Sixify.exe",
         "-mwindows", "-lgdi32", "-lwinmm")
     shutil.copyfile(ROOT / "plex.txt.example", DATA / "plex.txt.example")
     if args.test or args.package:

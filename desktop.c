@@ -115,7 +115,7 @@ static HWND create_window(HINSTANCE instance)
 {
     WNDCLASSW wc = {
         .style = CS_HREDRAW | CS_VREDRAW, .lpfnWndProc = desktop_proc,
-        .hInstance = instance, .lpszClassName = L"SpotifyIfruitDesktop",
+        .hInstance = instance, .lpszClassName = L"SixifyIfruitDesktop",
         .hIcon = LoadIconW(instance, MAKEINTRESOURCEW(1)), .hCursor = LoadCursorW(NULL, IDC_ARROW)
     };
     if (!RegisterClassW(&wc)) return NULL;
@@ -126,7 +126,7 @@ static HWND create_window(HINSTANCE instance)
     RECT area = monitor.rcWork;
     int width = area.right - area.left, height = area.bottom - area.top;
     DWORD style = WS_OVERLAPPEDWINDOW;
-    HWND window = CreateWindowW(wc.lpszClassName, L"Spotiϝy", style, area.left, area.top,
+    HWND window = CreateWindowW(wc.lpszClassName, L"Sixify", style, area.left, area.top,
                                 100, 100, NULL, NULL, instance, NULL);
     if (!window) return NULL;
 

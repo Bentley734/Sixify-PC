@@ -1,4 +1,4 @@
-/* Native launch artwork for Spotiϝy and Plex. The background, fonts and
+/* Native launch artwork for Sixify and Netsix. The background, fonts and
  * panels are rendered by the Windows phone UI itself. GPL-3.0-only. */
 #include <stdint.h>
 struct ui;
@@ -113,8 +113,7 @@ static void stroke(GpGraphics *g, GpPath *path, float width, ARGB color)
     CHECK(GdipDeletePen(pen));
 }
 
-/* Build the logo from a real outline, including lowercase Greek digamma
- * (U+03DD). The phone's home-screen label font lacks that glyph. */
+/* Use the phone tile names with room for the chrome trim. */
 static void wordmark(GpGraphics *g, int music)
 {
     GpFontFamily *family;
@@ -125,9 +124,7 @@ static void wordmark(GpGraphics *g, int music)
     CHECK(GdipCreateFontFamilyFromName(L"Segoe UI Black",NULL,&family));
     CHECK(GdipStringFormatGetGenericTypographic(&format));
     CHECK(GdipCreatePath(FillModeWinding,&path));
-    /* Space the glyph outlines rather than relying on fallback kerning.
-     * The digamma bar otherwise merges with the y once the trim is added. */
-    const wchar_t *title = music ? L"Spoti\u03ddy" : L"Plex";
+    const wchar_t *title = music ? L"Sixify" : L"Netsix";
     float left = 0;
     for (int i=0; title[i]; ++i) {
         GpPath *letter;
@@ -138,15 +135,15 @@ static void wordmark(GpGraphics *g, int music)
         CHECK(GdipCreateMatrix2(1,0,0,1,left-bounds.X,0,&place));
         CHECK(GdipTransformPath(letter,place));
         CHECK(GdipAddPathPath(path,letter,0));
-        left += bounds.Width + (music ? 13 : 11);
+        left += bounds.Width + 14;
         CHECK(GdipDeleteMatrix(place));
         CHECK(GdipDeletePath(letter));
     }
     CHECK(GdipGetPathWorldBounds(path,&bounds,NULL,NULL));
-    float h = music ? 174 : 162, w = music ? 660 : 469;
-    float x=(PC_WIDTH-w)/2, y=music ? 759 : 767;
-    float sx=w/bounds.Width, sy=h/bounds.Height;
-    CHECK(GdipCreateMatrix2(sx,0,0,sy,x-sx*bounds.X,y-sy*bounds.Y,&scale));
+    float ratio = fminf(174.f/bounds.Height, 646.f/bounds.Width);
+    float w = ratio*bounds.Width, h = ratio*bounds.Height;
+    float x=(PC_WIDTH-w)/2, y=846-h/2;
+    CHECK(GdipCreateMatrix2(ratio,0,0,ratio,x-ratio*bounds.X,y-ratio*bounds.Y,&scale));
     CHECK(GdipTransformPath(path,scale));
     CHECK(GdipDeleteMatrix(scale));
     CHECK(GdipDeleteStringFormat(format));

@@ -1,4 +1,4 @@
-/* Plexify PC transport. SPDX-License-Identifier: GPL-3.0-or-later */
+/* Sixify PC transport. SPDX-License-Identifier: GPL-3.0-or-later */
 #include "http.h"
 #include <windows.h>
 #include <winhttp.h>
@@ -46,7 +46,7 @@ struct px_stream *px_stream_open(const struct px_server *server, const char *pat
         ? "audio/mpeg, */*;q=0.5" : "application/json, image/*, */*;q=0.5";
     char ascii[ARRAYSIZE(headers)];
     int n = snprintf(ascii, sizeof ascii,
-        "Accept: %s\r\nX-Plex-Token: %s\r\nX-Plex-Product: Plexify\r\n"
+        "Accept: %s\r\nX-Plex-Token: %s\r\nX-Plex-Product: Sixify\r\n"
         "X-Plex-Client-Identifier: plexify-pc\r\nX-Plex-Platform: Windows\r\n"
         "X-Plex-Client-Profile-Name: Generic\r\n"
         "X-Plex-Client-Profile-Extra: add-transcode-target(type=musicProfile&context=streaming"
@@ -57,7 +57,7 @@ struct px_stream *px_stream_open(const struct px_server *server, const char *pat
     message = "Could not connect to Plex";
     s = calloc(1, sizeof *s);
     if (!s) goto fail;
-    s->session = WinHttpOpen(L"Plexify/PC", WINHTTP_ACCESS_TYPE_NO_PROXY, NULL, NULL, 0);
+    s->session = WinHttpOpen(L"Sixify/PC", WINHTTP_ACCESS_TYPE_NO_PROXY, NULL, NULL, 0);
     if (!s->session || !WinHttpSetTimeouts(s->session, 4000, 4000, 4000, 6000)) goto fail;
     s->connection = WinHttpConnect(s->session, host, parts.nPort, 0);
     if (!s->connection) goto fail;

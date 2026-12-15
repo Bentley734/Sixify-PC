@@ -121,7 +121,7 @@ static const char *style_names[MENU_STYLES] = {
 
 
 
-/* Spotiϝy uses the same native surfaces, palette values and screen geometry
+/* Sixify uses the same native surfaces, palette values and screen geometry
  * as Digamma-PC. Text from Plex is UTF-8, including music in non-Latin scripts. */
 static void label(int x,int y,int w,int h,int font,COLORREF color,const char *s,UINT align)
 {
@@ -171,7 +171,7 @@ static void heading(const struct screen *u)
 {
     COLORREF brand = is_coast(style) ? INK(0xfff0db) : look->accent;
     brand_icon(icon_style(u),20,18);
-    label(64,19,180,32,BRAND,brand,"Spotiϝy",DT_LEFT);
+    label(64,19,180,32,BRAND,brand,"Sixify",DT_LEFT);
     panel(275,18,136,36,18,0);
     icon(296,36,0xe7f5,look->accent,0);
     label(312,18,88,36,MONO,look->text,"Windows",DT_CENTER);
@@ -335,7 +335,7 @@ static void settings_view(const struct screen *u)
         label(30,549,372,36,MONO,look->secondary,u->icon_choice ?
               "Keep this icon when the menu style changes." : "The icon follows your menu style.",DT_CENTER);
     } else {
-        const char *info = u->cursor == LEVEL ? "Adjust Spotiϝy volume with ← or →. Music plays through your default Windows audio device." :
+        const char *info = u->cursor == LEVEL ? "Adjust Sixify volume with ← or →. Music plays through your default Windows audio device." :
             u->cursor == STOP ? "Stop the music and keep your queue for next time." : u->message;
         label(36,423,359,39,BODY,look->accent,names[u->cursor],DT_LEFT);
         label(36,469,358,115,BRAND,look->text,info,DT_WORDBREAK);

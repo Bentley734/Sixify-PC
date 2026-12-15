@@ -1,4 +1,4 @@
-/* Spotiϝy for iFruit. Navigation and playback based on the Plexify 0.2 preview.
+/* Sixify for iFruit. Navigation and playback based on the Plexify 0.2 preview.
  * SPDX-License-Identifier: GPL-3.0-or-later */
 #include <windows.h>
 #include <xinput.h>

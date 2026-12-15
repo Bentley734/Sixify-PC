@@ -16,7 +16,7 @@ pub(super) const HEIGHT: u32 = 1536;
 type Update = unsafe extern "C" fn(i32, *mut *const u8) -> i32;
 const FRAME_PAD_LOCKED: i32 = 2;
 const FRAME_MENU_STYLE_CHANGED: i32 = 3; // Digamma pc/player.h
-const FRAME_LOCKED_STYLE_CHANGED: i32 = 4; // Spotify and Plex v2
+const FRAME_LOCKED_STYLE_CHANGED: i32 = 4; // Sixify and Netsix v2
 static PAD_LOCKED: AtomicBool = AtomicBool::new(false);
 const MUSIC_INTERVAL: Duration = Duration::from_millis(100);
 const INTRO_TIME: Duration = Duration::from_secs(1);
@@ -169,7 +169,7 @@ impl Players {
             }
         }
         // The initial page is a normal frame. Keep servicing the hidden
-        // music player through all intros, including reopening Spotify.
+        // music player through all intros, including reopening Sixify.
         let ready = visible.filter(|&owner| {
             let app = owner.app();
             app != PhoneApp::None && owner == screen::session() &&

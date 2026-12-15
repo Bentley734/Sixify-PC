@@ -1,4 +1,4 @@
-//! Shared phone adapter for Digamma, Spotify and Plex on VODKA.
+//! Shared phone adapter for Digamma, Sixify and Netsix on VODKA.
 //! The managed list is the only source of custom rows. The separate
 //! DataBinding observer tracks the focused label, never a second tile.
 

@@ -44,14 +44,14 @@ macro_rules! styles {
 }
 
 pub(super) static DIGAMMA: ThemeSet = styles!("", IPHONE);
-pub(super) static SPOTIFY: ThemeSet = styles!("spotify/", VICE_PINK_DARK);
-pub(super) static PLEX: ThemeSet = styles!("plex/", VICE_PINK_DARK);
+pub(super) static SIXIFY: ThemeSet = styles!("spotify/", VICE_PINK_DARK);
+pub(super) static NETSIX: ThemeSet = styles!("plex/", VICE_PINK_DARK);
 
 fn themes(app: PhoneApp) -> Option<&'static ThemeSet> {
     match app {
         PhoneApp::Digamma => Some(&DIGAMMA),
-        PhoneApp::Plexify => Some(&SPOTIFY),
-        PhoneApp::PlexVideo => Some(&PLEX),
+        PhoneApp::Plexify => Some(&SIXIFY),
+        PhoneApp::PlexVideo => Some(&NETSIX),
         PhoneApp::None => None,
     }
 }

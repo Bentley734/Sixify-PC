@@ -1,4 +1,4 @@
-"""Build one offline VODKA phone host for Digamma, Spotify and Plex."""
+"""Build one offline VODKA phone host for Digamma, Sixify and Netsix."""
 from argparse import ArgumentParser
 from itertools import combinations
 import os
@@ -51,8 +51,8 @@ def build(test=False):
         env.pop("DIGAMMA_TEST_IMAGE", None)
         env.pop("DIGAMMA_TEST_GPU", None)
         available = []
-        for label, folder in [("Digamma", PC / "Digamma"), ("Spotify", MUSIC / "mods/Plexify"),
-                              ("Plex", VIDEO)]:
+        for label, folder in [("Digamma", PC / "Digamma"), ("Sixify", MUSIC / "mods/Plexify"),
+                              ("Netsix", VIDEO)]:
             if (folder / "Player.dll").is_file():
                 available.append((label, folder))
             else:

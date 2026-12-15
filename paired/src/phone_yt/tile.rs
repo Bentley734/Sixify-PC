@@ -54,15 +54,16 @@ fn catalog(present: impl Fn(PhoneApp) -> bool) -> Vec<Entry> {
             rows: OnceLock::new(),
         },
         Entry {
-            app: PhoneApp::Plexify, name: c"Spotify",
+            // Keep the original IDs so existing phone layouts survive the rename.
+            app: PhoneApp::Plexify, name: c"Sixify",
             id: joaat_lower(b"APP_PLEXIFY"), label: joaat_lower(b"CT_PLEXIFY"),
-            icons: icons(0x504c_4558_4659_0001, &intro_style::SPOTIFY.icons),
+            icons: icons(0x504c_4558_4659_0001, &intro_style::SIXIFY.icons),
             rows: OnceLock::new(),
         },
         Entry {
-            app: PhoneApp::PlexVideo, name: c"Plex",
+            app: PhoneApp::PlexVideo, name: c"Netsix",
             id: joaat_lower(b"APP_PLEXVIDEO"), label: joaat_lower(b"CT_PLEXVIDEO"),
-            icons: icons(0x504c_5856_4944_0001, &intro_style::PLEX.icons),
+            icons: icons(0x504c_5856_4944_0001, &intro_style::NETSIX.icons),
             rows: OnceLock::new(),
         },
     ].into_iter().filter(|item| present(item.app)).collect()
@@ -528,10 +529,10 @@ mod tests {
         let [games, music, video] = all.as_slice() else { panic!("unexpected app catalog") };
         assert_eq!(games.id, 0xb9b873aa);
         assert_eq!(games.name, c"Digamma");
-        assert_eq!(music.name.to_bytes_with_nul(), b"Spotify\0");
+        assert_eq!(music.name, c"Sixify");
         assert_eq!(music.id, joaat_lower(b"APP_PLEXIFY"));
         assert_eq!(music.label, joaat_lower(b"CT_PLEXIFY"));
-        assert_eq!(video.name.to_bytes_with_nul(), b"Plex\0");
+        assert_eq!(video.name, c"Netsix");
         assert_eq!(video.id, joaat_lower(b"APP_PLEXVIDEO"));
         assert_eq!(video.label, joaat_lower(b"CT_PLEXVIDEO"));
         assert!(icon(0xcd6d915afe40b53a).is_none());
