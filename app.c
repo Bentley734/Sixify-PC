@@ -29,6 +29,8 @@ static uint64_t handled_finish;
 static struct track_key queue[max_queue], history[max_history], *sequence;
 static size_t queue_count, history_count, sequence_count, sequence_position;
 static int initialized, visible, dirty, online, audio_error, grid;
+static int video_focus;
+static uint64_t video_paused_request;
 static ULONGLONG note_until, now;
 static char library_message[224], note[128];
 static wchar_t prefs[1024], lineup[1024], directory[960];
@@ -89,8 +91,8 @@ static void save(int songs)
         ok = fprintf(f,"%s\n",catalog.server.url) > 0;
         for (size_t i=0; i<queue_count && ok; ++i) ok = fprintf(f,"%s\n",queue[i].text)>0;
     } else {
-        ok = fprintf(f,"Plexify-PC 1\n%d 1 %d %d %d\n",ui.style,
-                     ui.volume,ui.shuffle,ui.repeat)>0;
+        ok = fprintf(f,"Plexify-PC 1\n%d 1 %d %d %d %d\n",ui.style,
+                     ui.volume,ui.shuffle,ui.repeat,ui.icon_choice)>0;
     }
     if (fflush(f) || ferror(f) || _commit(_fileno(f))) ok = 0;
     if (fclose(f)) ok = 0;
@@ -102,6 +104,7 @@ static void save(int songs)
 
 static void preferences(void)
 {
+    ui.icon_choice = 0;
     FILE *f = _wfopen(prefs,L"rb");
     if (f) {
         int style, level, shuffle, repeat;
@@ -111,6 +114,12 @@ static void preferences(void)
             ui.volume = level;
             ui.shuffle = !!shuffle;
             ui.repeat = !!repeat;
+            /* Old profiles end after repeat. Only accept one optional
+             * choice on this same line, without disturbing other settings. */
+            char tail[32], digit[2], extra;
+            if (fgets(tail,sizeof tail,f) && (strchr(tail,'\n') || feof(f)) &&
+                (tail[0]==' ' || tail[0]=='\t') && sscanf(tail," %1[0-8] %c",digit,&extra)==1)
+                ui.icon_choice = digit[0]-'0';
         }
         fclose(f);
     }
@@ -235,6 +244,29 @@ static void release_output(void)
 {
     windows_audio(0);
     audio_error = 0;
+}
+
+/* Called from plexvideo_update on the shared iFruit player thread. Flush
+ * queued Windows audio before video starts. Only undo our own pause. */
+__declspec(dllexport) void plexify_video_focus(int active)
+{
+    if (!online || video_focus == !!active) return;
+    video_focus = !!active;
+    if (video_focus) release_output();
+    px_player_snapshot(&playback);
+    if (video_focus) {
+        if (!playback.paused && (playback.state == PX_PLAYER_PLAYING ||
+                                 playback.state == PX_PLAYER_LOADING)) {
+            video_paused_request = playback.request_seq;
+            px_player_pause(1);
+        }
+    } else {
+        if (video_paused_request && video_paused_request == playback.request_seq && playback.paused)
+            px_player_pause(0);
+        video_paused_request = 0;
+    }
+    px_player_snapshot(&playback);
+    dirty = 1;
 }
 
 static void stop_music(void)
@@ -406,7 +438,7 @@ static void previous_track(void)
 
 static void poll_audio(void)
 {
-    if (!online) return;
+    if (!online || video_focus) return;
     enum px_player_state last = playback.state;
     unsigned before = playback.elapsed_ms;
     px_player_snapshot(&playback);
@@ -497,6 +529,7 @@ static void adjust(int setting, int step)
 {
     switch (setting) {
     case STYLE: ui.style = (ui.style+MENU_STYLES+step)%MENU_STYLES; break;
+    case APP_ICON: ui.icon_choice = (ui.icon_choice+ICON_CHOICES+step)%ICON_CHOICES; break;
     case LEVEL:
         ui.volume = max(0,min(100,ui.volume+step*5));
         px_player_volume(ui.volume);
@@ -781,6 +814,10 @@ __declspec(dllexport) void plexify_pointer(int x, int y, int action)
         } else if (selected[SETTINGS] == STYLE && y >= 459 && y < 545 && x >= 29 && x < 397) {
             ui.style = (x-29)/46;
             save(0);
+        } else if (selected[SETTINGS] == APP_ICON && y >= ICON_TOP && y < ICON_TOP+ICON_STRIDE &&
+                   x >= ICON_LEFT && x < ICON_LEFT + ICON_STRIDE*ICON_CHOICES) {
+            ui.icon_choice = (x-ICON_LEFT)/ICON_STRIDE;
+            save(0);
         }
     } else if (page == LETTERS || page == KEYBOARD) {
         if (x >= 18 && x < 417 && y >= 207 && y < (page == LETTERS ? 459 : 585)) {
@@ -806,7 +843,11 @@ __declspec(dllexport) void plexify_pointer(int x, int y, int action)
     }
 }
 
-__declspec(dllexport) int plexify_update(int show, const uint8_t **frame)
+/* Both kinds of visible frame keep controller focus. The shared phone host
+ * uses the second result to refresh only this app's saved icon and splash. */
+enum { FRAME_PAD_LOCKED = 2, FRAME_PAD_LOCKED_STYLE_CHANGED = 4 };
+
+__declspec(dllexport) int plexify_update_v2(int show, const uint8_t **frame)
 {
     now = GetTickCount64();
     if (!initialized) {
@@ -841,6 +882,8 @@ __declspec(dllexport) int plexify_update(int show, const uint8_t **frame)
         armed = previous = 0;
         typed = scan_at = 0;
     }
+    enum menu_style initial_style = ui.style;
+    int initial_icon = ui.icon_choice;
     if (controls()<0) {
         if (!ui.desktop) quiet_pad(PAD_NORMAL,0);
         visible = 0;
@@ -849,7 +892,15 @@ __declspec(dllexport) int plexify_update(int show, const uint8_t **frame)
     if (!dirty) return 0;
     dirty = 0;
     *frame = draw();
-    return 2;
+    return ui.style != initial_style || ui.icon_choice != initial_icon
+        ? FRAME_PAD_LOCKED_STYLE_CHANGED : FRAME_PAD_LOCKED;
+}
+
+/* Existing phone hosts recognize only 2 as a locked frame. */
+__declspec(dllexport) int plexify_update(int show, const uint8_t **frame)
+{
+    int result = plexify_update_v2(show, frame);
+    return result == FRAME_PAD_LOCKED_STYLE_CHANGED ? FRAME_PAD_LOCKED : result;
 }
 
 __declspec(dllexport) void plexify_shutdown(void)

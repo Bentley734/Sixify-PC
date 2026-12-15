@@ -9,12 +9,23 @@ param(
 $ErrorActionPreference = 'Stop'
 # Keep the script ASCII for Windows PowerShell 5.1.
 $displayName = "Spoti$([char]0x03DD)y"
+# Shared renderer builds from Digamma PC, Spotify and Plex releases.
+# A different local build could be newer or customized. Leave it untouched.
+$previousRenderers = @(
+    '7C23485475E8C70D4EBE727BA48FC259C10638DE776A3ADD90A61E0425BAB376' # Digamma 0.5.1
+    '69DC9A9A0E18F435F376179AB703539023C3C363A1B929EC3407F4453EC90E85' # Digamma 0.5.2
+    '4B90796CB3AFC701213F0E970C5452F4DDF9D0317978EF938489AC0746065D34' # Digamma 0.5.3
+    'D462EB5F202576023D16554C87191F7ED6CC879C27BB29A8D6ED87E0C6DEC206' # Spotify 0.1.0
+    '8241BE8308426DCD4E9F5FD6971E23B3BF2AEF6A0FBA8549E0B8ABD04B8A2FF3' # Theme update
+    '2FF1B9B919A858A04EAF9794D8B5C2BAD079367D19C9C2DE772996894F6046FE' # Plex Video
+    '949A826DE8617FB2A6CD49C5239FBC9BD882511A442BD8C06C1FE30550F293C3' # Plex 0.1.1
+)
 
 function Get-PlexifyDigest([string]$Path) {
     $hash = [Security.Cryptography.SHA256]::Create()
     try {
         $stream = [IO.File]::OpenRead($Path)
-        try { [Convert]::ToBase64String($hash.ComputeHash($stream)) }
+        try { [BitConverter]::ToString($hash.ComputeHash($stream)).Replace('-', '') }
         finally { $stream.Dispose() }
     } finally { $hash.Dispose() }
 }
@@ -69,8 +80,12 @@ foreach ($name in ($package + $conflicts)) {
     if ($name -in $package) {
         $source = Join-Path $PSScriptRoot $name
         if (!(Test-PlexifyPath $source $false)) { throw "Missing $name. Extract the entire ZIP again." }
-        if ($exists -and (Get-PlexifyDigest $source) -ceq (Get-PlexifyDigest $target)) {
-            continue
+        if ($exists) {
+            $before = Get-PlexifyDigest $target
+            if ($before -eq (Get-PlexifyDigest $source)) { continue }
+            if ($name -eq 'mods\Digamma.dll' -and $before -notin $previousRenderers) {
+                throw "Unrecognized shared renderer at $target. No files changed. Check for a newer release or move this DLL outside mods before retrying."
+            }
         }
     } elseif (!$exists) { continue }
     $changes += [pscustomobject]@{
@@ -153,4 +168,4 @@ if (!(Test-Path -LiteralPath (Join-Path $root 'mods\Plexify\plex.txt') -PathType
     !(Test-Path -LiteralPath (Join-Path $root 'mods\Spotify\plex.txt') -PathType Leaf)) {
     Write-Output 'Copy mods\Plexify\plex.txt.example to mods\Plexify\plex.txt and set your Plex URL and token.'
 }
-Write-Output "Enable Digamma.dll in VODKA. Open $displayName from its sunset icon. Music plays through Windows."
+Write-Output "Enable Digamma.dll in VODKA. Open Spotify from its sunset icon. Music plays through Windows."

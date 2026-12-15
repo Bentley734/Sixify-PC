@@ -22,10 +22,14 @@ larp-phone-mod 1.0.1 by aaddrruuss
 https://github.com/aaddrruuss/larp-phone-mod/tree/4406d43eea249800cb8f4a37fd61f701cab47ef3
 Derived from ReVIctory by zeex64, SovietBearz0r and contributors
 https://github.com/ReTerryDavis/ReVIctory
-This version supplies both Spotiϝy and optional Digamma phone tiles, with
+This version supplies Spotiϝy, Plex and Digamma phone tiles, with
 one shared framebuffer and independent players. Rust dependencies and
 exact versions are recorded in paired/Cargo.toml and paired/Cargo.lock.
-The Digamma splash screen and icon are the user's supplied artwork.
+The Digamma icon uses the supplied artwork. The eight splash screens
+combine the PC menu renderer with variations on the supplied Digamma
+logo. The music and video icons adapt the supplied artwork for each
+theme. The additional splash screens combine those icons with the PC
+theme backgrounds. See paired/artwork/prompts.md for artwork details.
 
 Earlier Windows audio work
 Credit for the original wave player approach also goes to VI-Patch by ZiZc3

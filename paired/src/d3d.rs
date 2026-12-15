@@ -631,40 +631,50 @@ mod tests {
             let queue: ID3D12CommandQueue = device
                 .CreateCommandQueue(&D3D12_COMMAND_QUEUE_DESC { Type: D3D12_COMMAND_LIST_TYPE_DIRECT, ..Default::default() })
                 .unwrap();
-            phone_screen::open_app(phone_screen::PhoneApp::Digamma);
-            // Exercise both the native UI and the smaller sRGB target used in game.
-            let cases = ["splash","plexify","digamma"].into_iter().flat_map(|name| [
-                (name, false, false), (name, false, true),
-                (name, true, false), (name, true, true),
-            ]);
-            for (name, use_enhanced, scaled) in cases {
-                if use_enhanced && !enhanced {
-                    continue;
-                }
-                let (w, h) = (864u32, 1536u32);
+            phone_screen::verify_upload_rotation(&device);
+            // Keep the first page and static menu up across complete rotations
+            // of both upload rings. Then change the pixels on every game frame.
+            let (w, h) = (864u32, 1536u32);
+            let vice_pink = crate::phone_yt::preview_intro(5);
+            let glass_dark = crate::phone_yt::preview_intro(3);
+            assert!(vice_pink != glass_dark);
+            let menu = [0x0b, 0x46, 0xcf, 255].repeat((w*h) as usize);
+            let music = [0x18, 0x96, 0xf4, 255].repeat((w*h) as usize);
+            let mut game = [0xee, 0x74, 0x01, 255].repeat((w*h) as usize);
+            let mut video = [0x48, 0xc1, 0xfd, 255].repeat((w*h) as usize);
+            let cases = [("intro", 6), ("menu", 12), ("game", 12), ("music", 2), ("video", 12),
+                         ("reopen", 1), ("menu", 1), ("game", 1)]
+                .into_iter().flat_map(|(name, count)| (0..count).flat_map(move |step| [
+                    (name, step, false, false), (name, step, false, true),
+                    (name, step, true, false), (name, step, true, true),
+                ]));
+            for (name, step, use_enhanced, scaled) in cases {
+                if use_enhanced && !enhanced { continue; }
+                let app = if name == "music" { phone_screen::PhoneApp::Plexify }
+                          else if name == "video" { phone_screen::PhoneApp::PlexVideo }
+                          else { phone_screen::PhoneApp::Digamma };
                 let skin = match name {
-                    "splash" => std::fs::read("build/splash.bgra").unwrap(),
-                    "plexify" => [0x18, 0x96, 0xf4, 255].repeat((w*h) as usize),
-                    _ => [0xee, 0x74, 0x01, 255].repeat((w*h) as usize),
-                };
-                println!("Uploading {name}, enhanced={use_enhanced}, scaled={scaled}");
-                if name == "splash" {
-                    phone_screen::open_app(phone_screen::PhoneApp::None);
-                    phone_screen::open_app(phone_screen::PhoneApp::Digamma);
-                    assert!(phone_screen::splash_active());
-                    // Even an early player frame must not obscure the splash.
-                    phone_screen::submit_frame(phone_screen::session(), 1, 1, &[0, 0, 0, 255]);
-                } else {
-                    let app = if name == "plexify" { phone_screen::PhoneApp::Plexify }
-                              else { phone_screen::PhoneApp::Digamma };
-                    phone_screen::open_app(app);
-                    assert_eq!(phone_screen::active_app(), app);
-                    if phone_screen::splash_active() {
-                        std::thread::sleep(std::time::Duration::from_secs(1));
-                        assert!(!phone_screen::splash_active());
+                    "intro" => &vice_pink,
+                    "reopen" => &glass_dark,
+                    "menu" => &menu,
+                    "music" => &music,
+                    "video" => {
+                        video[0] = step;
+                        &video
                     }
-                    phone_screen::submit_frame(phone_screen::session(), w, h, &skin);
+                    _ => {
+                        game[0] = step;
+                        &game
+                    }
+                };
+                if step == 0 {
+                    println!("Uploading {name}, enhanced={use_enhanced}, scaled={scaled}");
                 }
+                if !use_enhanced && !scaled && (step == 0 || name == "game" || name == "video") {
+                    phone_screen::open_app(app);
+                    phone_screen::submit_frame(phone_screen::session(), w, h, skin);
+                }
+                assert_eq!(phone_screen::active_app(), app);
                 let (src_w, src_h) = (w, h);
                 let (w, h, format) = if scaled {
                     (512, 1024, DXGI_FORMAT_R8G8B8A8_UNORM_SRGB)
@@ -777,24 +787,24 @@ mod tests {
                 queue.Signal(&fence, 1).unwrap();
                 fence.SetEventOnCompletion(1, event).unwrap();
                 WaitForSingleObject(event, INFINITE);
+                windows_sys::Win32::Foundation::CloseHandle(event.0);
                 assert!(device.GetDeviceRemovedReason().is_ok(), "device removed");
 
                 let mut mapped = std::ptr::null_mut();
                 readback.Map(0, None, Some(&mut mapped)).unwrap();
                 let bytes = std::slice::from_raw_parts(mapped as *const u8, (pitch * h) as usize);
                 let at = |x: u32, y: u32| &bytes[(y * pitch + x * 4) as usize..][..4];
-                let centre = at(w / 2, h / 3);
-                println!("enhanced={use_enhanced}: pixel {:?}, corner {:?}", centre, at(2, 2));
                 // Check the expected source pixel at every destination coordinate.
                 for y in 0..h {
                     for x in 0..w {
                         let off = ((y * src_h / h * src_w + x * src_w / w) * 4) as usize;
                         assert_eq!(at(x, y), &[skin[off+2], skin[off+1], skin[off], 255],
-                                   "{name} at ({x},{y}), enhanced={use_enhanced}");
+                                   "{name} frame {step} at ({x},{y}), enhanced={use_enhanced}");
                     }
                 }
                 readback.Unmap(0, None);
             }
+            phone_screen::open_app(phone_screen::PhoneApp::None);
         }
     }
 

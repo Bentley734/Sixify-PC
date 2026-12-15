@@ -14,6 +14,11 @@ $example = 'mods\Plexify\plex.txt.example'
 $plugin = 'mods\Digamma.dll'
 $settings = 'mods\Plexify\plex.txt'
 
+# Keep the process check independent of any running game, only for this fixture.
+function Get-Process {
+    if ($VodkaDir -ne $target) { throw 'Expected the disposable VODKA target.' }
+}
+
 function Write-PlexifyFixture([string]$Root, [string]$Name, [string]$Value) {
     $path = Join-Path $Root $Name
     [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($path))
@@ -62,6 +67,8 @@ try {
     Write-PlexifyFixture $target $settings 'local settings'
     Write-PlexifyFixture $target 'mods\Plexify\preferences.bin' 'local preferences'
     Write-PlexifyFixture $target 'mods\Digamma\Player.dll' 'existing emulator'
+    Write-PlexifyFixture $target 'mods\PlexVideo\Player.dll' 'existing video'
+    Write-PlexifyFixture $target 'mods\PlexVideo\prefs.bin' 'video preferences'
     Write-PlexifyFixture $target 'mods\Plexify.dll' 'old dll'
     Write-PlexifyFixture $target 'mods\Spotify\plex.txt' 'legacy settings'
     Write-PlexifyFixture $target 'plugins\gta6-custom-radio.asi' 'separate station'
@@ -70,6 +77,15 @@ try {
     Write-PlexifyFixture $zip $player 'player 2'
     Write-PlexifyFixture $zip $desktop 'desktop 2'
     Write-PlexifyFixture $zip $example 'template 2'
+    # A future or local renderer must block the entire plan before any moves.
+    Assert-PlexifyFailure 'Unrecognized shared renderer'
+    Assert-PlexifyFile $target $plugin 'first'
+    Assert-PlexifyFile $target $player 'player 1'
+    Assert-PlexifyFile $target $oldDesktop 'former desktop'
+    # Stand in for a known release only inside the disposable ZIP.
+    $old = '949A826DE8617FB2A6CD49C5239FBC9BD882511A442BD8C06C1FE30550F293C3'
+    $digest = (Get-FileHash -LiteralPath (Join-Path $target $plugin)).Hash
+    [IO.File]::WriteAllText($installer, [IO.File]::ReadAllText($installer).Replace($old, $digest))
     # The last move fails after all other originals have been backed up.
     $lock = [IO.File]::Open("$target\mods\Digamma.asi", 'Open', 'Read', 'None')
     try { Assert-PlexifyFailure 'Previous files are intact' } finally { $lock.Dispose() }
@@ -108,6 +124,8 @@ try {
     Assert-PlexifyFile $target $settings 'local settings'
     Assert-PlexifyFile $target 'mods\Plexify\preferences.bin' 'local preferences'
     Assert-PlexifyFile $target 'mods\Digamma\Player.dll' 'existing emulator'
+    Assert-PlexifyFile $target 'mods\PlexVideo\Player.dll' 'existing video'
+    Assert-PlexifyFile $target 'mods\PlexVideo\prefs.bin' 'video preferences'
     Write-Output 'Music player installer passed preview, fresh install, update, rollback and no-op reinstall.'
 } finally {
     $scratch = Get-Item -LiteralPath $case

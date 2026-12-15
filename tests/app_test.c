@@ -86,6 +86,15 @@ int main(void)
     online=1;
     preferences();
     assert(!ui.desktop && ui.style==VICE_PINK_DARK);
+    const char *bad_icons[] = {""," 9"," -1"," 5x"," 99"," 1 2","\n3"};
+    for (size_t i=0; i<ARRAYSIZE(bad_icons); ++i) {
+        FILE *f = _wfopen(prefs,L"wb");
+        assert(f && fprintf(f,"Plexify-PC 1\n4 1 65 1 1%s\n",bad_icons[i])>0);
+        assert(!fclose(f));
+        ui.icon_choice = 2;
+        preferences();
+        assert(ui.icon_choice==0 && icon_style(&ui)==GOLDEN_HOUR && ui.volume==65);
+    }
     for (int route=0; route<3; ++route) {
         FILE *f = _wfopen(prefs,L"wb");
         assert(f && fprintf(f,"Plexify-PC 1\n%d %d 65 1 1\n",GOLDEN_HOUR,route)>0);
@@ -136,7 +145,10 @@ int main(void)
     navigate(PAUSE_SONG); poll_audio(); assert(!win_sink);
     navigate(PAUSE_SONG); poll_audio(); assert(win_sink);
     change_page(SETTINGS);
-    assert(SETTINGS_COUNT==4 && selected[SETTINGS]==STYLE);
+    assert(SETTINGS_COUNT==5 && selected[SETTINGS]==STYLE);
+    navigate(DOWN); assert(selected[SETTINGS]==APP_ICON);
+    navigate(LEFT); assert(icon_style(&ui)==VICE_PINK_DARK && ui.style==IPHONE);
+    navigate(RIGHT); assert(!ui.icon_choice && icon_style(&ui)==IPHONE);
     navigate(DOWN); navigate(LEFT);
     assert(selected[SETTINGS]==LEVEL && ui.volume==95);
     navigate(RIGHT); navigate(DOWN); assert(selected[SETTINGS]==SYNC);
@@ -152,6 +164,8 @@ int main(void)
         assert(ui.style==style);
         change_page(SETTINGS);
         frame("settings");
+        selected[SETTINGS]=APP_ICON;
+        frame("icon");
         selected[SETTINGS]=LEVEL;
         frame("volume");
         selected[SETTINGS]=STYLE;
@@ -196,9 +210,17 @@ int main(void)
     assert(page==SETTINGS && ui.style==IPHONE);
     plexify_pointer(375,499,0);
     assert(ui.style==VICE_PINK_DARK);
-    plexify_pointer(120,220,0);
+    plexify_pointer(120,200,0);
+    assert(selected[SETTINGS]==APP_ICON && ui.icon_choice==1);
+    plexify_pointer(ICON_LEFT+5*ICON_STRIDE+20,ICON_TOP+20,0);
+    assert(icon_style(&ui)==GOLDEN_HOUR && ui.style==VICE_PINK_DARK);
+    navigate(PICK_STYLE);
+    assert(icon_style(&ui)==GOLDEN_HOUR && ui.style==IPHONE);
+    plexify_pointer(ICON_LEFT+20,ICON_TOP+20,0);
+    assert(!ui.icon_choice && icon_style(&ui)==IPHONE);
+    plexify_pointer(120,254,0);
     assert(selected[SETTINGS]==LEVEL && ui.volume==90);
-    plexify_pointer(320,220,0);
+    plexify_pointer(320,254,0);
     assert(ui.volume==95);
     plexify_pointer(49,716,0);
     plexify_pointer(345,36,0);

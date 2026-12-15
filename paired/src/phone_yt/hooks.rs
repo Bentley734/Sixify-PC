@@ -1,4 +1,4 @@
-//! Shared phone adapter for Digamma and Plexify on VODKA.
+//! Shared phone adapter for Digamma, Spotify and Plex on VODKA.
 //! The managed list is the only source of custom rows. The separate
 //! DataBinding observer tracks the focused label, never a second tile.
 
@@ -149,7 +149,8 @@ pub(super) fn update_phone_open(open: bool) {
     if !open {
         FOCUSED_CUSTOM_APP.store(PhoneApp::None as u8, Ordering::Release);
     }
-    phone_screen::set_phone_open(open);
+    // Allow the next list to populate before the phone reports open.
+    if phone_screen::set_phone_open(open) { clear_focus_rows(); }
 }
 
 // B also posts TEMP_EXIT_SCREEN. The player owns Back at every menu level.
@@ -304,7 +305,7 @@ struct TitleFns {
 static FNS: OnceLock<TitleFns> = OnceLock::new();
 
 // State tracked across DataBinding & UIEvent callbacks.
-/// Which custom phone app tile is currently focused (`PhoneApp as u8`: 0=none, 1=Digamma, 2=Plexify).
+/// Which custom phone app tile is currently focused (`PhoneApp as u8`).
 static FOCUSED_CUSTOM_APP: AtomicU8 = AtomicU8::new(0);
 static INJECTED_LIST_NODE: AtomicUsize = AtomicUsize::new(0);
 static APPLIST_NODE: AtomicUsize = AtomicUsize::new(0);
@@ -843,17 +844,14 @@ extern "system" fn hook_post_ui_event(
 
             match tile::home_event(ev.hash_param, poll_phone_open()) {
                 tile::HomeEvent::Focus => {
+                    // Only refresh native focus. The selected custom ID is
+                    // retained for the explicit LaunchFocusedApp event.
+                    let proxy = choose_focus_proxy();
                     write_focused_label(fns);
-                    // Alternate Messages and Camera so the phone refreshes its focus label.
-                    let (alt_hash, alt_idx) = if LAST_STOCK_APP_ID.load(Ordering::Relaxed) == 0xde4c_1007 {
-                        (0x2558_4db6_u32, 2_i32)
-                    } else {
-                        (0xde4c_1007_u32, 0_i32)
-                    };
-                    LAST_STOCK_APP_ID.store(alt_hash, Ordering::Relaxed);
+                    let Some(proxy) = proxy else { return 1; };
                     let mut ev_alt = ev;
-                    ev_alt.hash_param = alt_hash;
-                    ev_alt.int_param = alt_idx;
+                    ev_alt.hash_param = proxy.id;
+                    ev_alt.int_param = proxy.index;
                     return unsafe { (fns.orig_post_event)(mgr, channel_hash, &ev_alt) };
                 }
                 tile::HomeEvent::Launched => return 1,
@@ -948,6 +946,29 @@ const STOCK_PHONE_APP_IDS: [u32; 9] = [
 #[path = "tile.rs"]
 mod tile;
 
+fn focus_rows() -> std::sync::MutexGuard<'static, tile::FocusRows> {
+    static ROWS: OnceLock<Mutex<tile::FocusRows>> = OnceLock::new();
+    ROWS.get_or_init(Mutex::default).lock().unwrap_or_else(|e| e.into_inner())
+}
+
+fn choose_focus_proxy() -> Option<tile::FocusProxy> {
+    let proxy = focus_rows().choose(LAST_STOCK_APP_ID.load(Ordering::Relaxed))?;
+    LAST_STOCK_APP_ID.store(proxy.id, Ordering::Relaxed);
+    Some(proxy)
+}
+
+fn clear_focus_rows() {
+    *focus_rows() = tile::FocusRows::default();
+    LAST_STOCK_APP_ID.store(0, Ordering::Relaxed);
+}
+
+unsafe fn observe_phone_item(index: u32, elem: *mut c_void) {
+    if index >= PHONE_APPLIST_REAL_COUNT.load(Ordering::Acquire) { return; }
+    let Ok(index) = i32::try_from(index) else { return; };
+    let row = unsafe { tile::Tile::observe(tile::entries(), elem) };
+    focus_rows().observe(index, row);
+}
+
 static PHONE_APPLIST_COLL: AtomicUsize = AtomicUsize::new(0);
 static PHONE_APPLIST_REAL_COUNT: AtomicU32 = AtomicU32::new(0);
 static LOGGED_GET_COUNT: AtomicBool = AtomicBool::new(false);
@@ -993,6 +1014,7 @@ struct ProxyEnumState {
 
 struct ProxyGetItemState {
     orig_cb: ManagedDelegate,
+    index: u32,
 }
 
 unsafe extern "system" fn proxy_noop(_p: *mut c_void) {}
@@ -1037,7 +1059,7 @@ unsafe extern "system" fn proxy_get_item_callback(
     elem: *mut c_void,
 ) {
     let state = unsafe { &mut *state_ptr.cast::<ProxyGetItemState>() };
-    unsafe { tile::Tile::observe(tile::entries(), elem) };
+    unsafe { observe_phone_item(state.index, elem) };
     unsafe { call_get_item_cb(&state.orig_cb, elem_type, elem) };
 }
 
@@ -1051,7 +1073,7 @@ unsafe extern "system" fn proxy_enum_callback(
     state.last_elem_type = elem_type;
     state.item_count = idx + 1;
     if state.is_phone_list && idx >= 0 {
-        unsafe { tile::Tile::observe(tile::entries(), elem) };
+        unsafe { observe_phone_item(idx as u32, elem) };
     }
     let ret = unsafe { call_managed_cb(&state.orig_cb, elem_type, idx, elem) };
     state.last_ret = ret;
@@ -1088,6 +1110,10 @@ extern "system" fn hook_managed_get_count(param_1: *mut c_void) -> u32 {
         if is_hash(leaf_hash, H_APP_LIST_L, H_APP_LIST_C) {
             let coll = unsafe { (fns.get_managed_obj)(obj.cast::<c_void>()) };
             if !coll.is_null() {
+                if PHONE_APPLIST_COLL.load(Ordering::Acquire) != coll as usize
+                    || PHONE_APPLIST_REAL_COUNT.load(Ordering::Acquire) != real_count {
+                    clear_focus_rows();
+                }
                 PHONE_APPLIST_COLL.store(coll as usize, Ordering::Release);
                 PHONE_APPLIST_REAL_COUNT.store(real_count, Ordering::Release);
                 if !LOGGED_GET_COUNT.swap(true, Ordering::Relaxed) {
@@ -1128,6 +1154,7 @@ extern "system" fn hook_managed_list_get_item(
         }
         let mut state = ProxyGetItemState {
             orig_cb: unsafe { *cb },
+            index: idx,
         };
         let proxy = ManagedDelegate {
             ctx: (&raw mut state).cast::<c_void>(),
@@ -1235,28 +1262,72 @@ static LOGGED_ICON_APPLY: AtomicBool = AtomicBool::new(false);
 static STOCK_ICON_OFFSET: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 static ICON_LOCK: Mutex<()> = Mutex::new(());
 
-const H_CT_TEXTS: u32 = joaat_lower(b"CT_TEXTS");
-const H_CT_CAMERA: u32 = joaat_lower(b"CT_CAMERA");
-
 /// Detour for `FUN_140b853b0` (`UIText::ResolveLocalizedText`).
 ///
 /// Only the focused alternate phone label or the unique app hashes qualify.
 fn resolve_label(label_hash: u32, focused: u8) -> Option<&'static tile::Entry> {
-    if label_hash == H_CT_TEXTS || label_hash == H_CT_CAMERA {
+    if focused != 0 && focus_rows().matches(label_hash) {
         return tile::focused(focused);
     }
     tile::entries().iter().find(|item| item.label == label_hash)
 }
 
 #[test]
+fn restricted_camera_does_not_block_launch_or_change_the_selected_app() {
+    use tile::{HomeEvent, home_event};
+    update_phone_open(true);
+    PHONE_APPLIST_REAL_COUNT.store(10, Ordering::Release);
+    let observe = |index, id, enabled| {
+        let data = [1usize, id, 0, if enabled { 0x100 } else { 0 }];
+        let mut row = [1usize, data.as_ptr() as usize];
+        unsafe { observe_phone_item(index, row.as_mut_ptr().cast()); }
+    };
+    for messages_enabled in [true, false] {
+        clear_focus_rows();
+        observe(0, 0xde4c_1007, messages_enabled);
+        observe(2, 0x2558_4db6, false);
+        observe(7, 0x5e18_de2b, true);
+        observe(9, 0xa4fe_b6f7, true);
+        for entry in tile::entries() {
+            // Move from Messages to each custom icon, then press A. The old
+            // refresh used Camera here, suppressing the native launch event.
+            assert_eq!(home_event(0xde4c_1007, true), HomeEvent::Pass);
+            assert_eq!(home_event(entry.id, true), HomeEvent::Focus);
+            let proxy = choose_focus_proxy().unwrap();
+            assert_eq!((proxy.id, proxy.index), (0x5e18_de2b, 7));
+            let focus = FOCUSED_CUSTOM_APP.load(Ordering::Acquire);
+            assert_eq!(resolve_label(joaat_lower(b"CT_WEATHER"), focus).unwrap().name, entry.name);
+            assert_eq!(home_event(HASH_LAUNCH_LOWER, true), HomeEvent::Launched);
+            assert_eq!(phone_screen::active_app(), entry.app);
+            phone_screen::open_app(PhoneApp::None);
+            assert_eq!(home_event(HASH_LAUNCH_LOWER, true), HomeEvent::Pass);
+        }
+    }
+    update_phone_open(false);
+    PHONE_APPLIST_REAL_COUNT.store(0, Ordering::Release);
+}
+
+#[test]
 fn stock_labels_are_restored_when_focus_changes() {
+    clear_focus_rows();
+    PHONE_APPLIST_REAL_COUNT.store(10, Ordering::Release);
+    let texts = joaat_lower(b"CT_TEXTS");
+    let camera = joaat_lower(b"CT_CAMERA");
+    let mut data = [1usize, 0xde4c_1007, 0, 0x100];
+    let mut row = [1usize, data.as_mut_ptr() as usize];
+    unsafe { observe_phone_item(4, row.as_mut_ptr().cast()); }
+    assert_eq!(focus_rows().choose(0).unwrap().index, 4);
     for entry in tile::entries() {
         assert_eq!(resolve_label(entry.label,0).unwrap().app,entry.app);
-        assert_eq!(resolve_label(H_CT_CAMERA,entry.app as u8).unwrap().app,entry.app);
+        assert_eq!(resolve_label(texts,entry.app as u8).unwrap().app,entry.app);
+        assert!(resolve_label(camera,entry.app as u8).is_none());
         assert!(resolve_label(0xbeeffeed,entry.app as u8).is_none());
     }
-    assert!(resolve_label(H_CT_TEXTS,0).is_none());
-    assert!(resolve_label(H_CT_CAMERA,0).is_none());
+    assert!(resolve_label(texts,0).is_none());
+    update_phone_open(true);
+    update_phone_open(false);
+    assert!(focus_rows().choose(0).is_none());
+    PHONE_APPLIST_REAL_COUNT.store(0, Ordering::Release);
 }
 
 extern "system" fn hook_resolve_ui_text(ui_text: *mut c_void, flag: u32) -> *const i8 {
@@ -1370,7 +1441,7 @@ fn is_custom_icon_id(tiled_id: u64) -> bool {
 
 /// Detour for `FUN_1413b8880` (`UIImage::GetLoadState`).
 ///
-/// Reports `4` ("ready") for both custom phone app icons and seeds `app_tile.xml`'s `128x128` icon size if layout
+/// Reports `4` ("ready") for custom phone app icons and seeds `app_tile.xml`'s `128x128` icon size if layout
 /// left it at `(0x0)`.
 extern "system" fn hook_ui_image_get_state(ui_image: *mut c_void) -> u64 {
     let Some(fns) = FNS.get() else {
@@ -1416,7 +1487,10 @@ extern "system" fn hook_ui_image_apply_tex(
     let Some(fns) = FNS.get() else {
         return;
     };
-    if is_custom_icon_id(tiled_id) && !ui_image.is_null() {
+    if let Some((entry, _)) = tile::icon(tiled_id) && !ui_image.is_null() {
+        // The UI can reapply a row copied before the user changed themes.
+        // Resolve the current ID before Scaleform looks up its image cache.
+        let tiled_id = entry.selected().texture;
         let base = ui_image.cast::<u8>();
         let size = unsafe { *(base.add(0x118).cast::<[f32; 2]>()) };
         let mut parent_origin = [0.0f32; 2];
@@ -1489,10 +1563,10 @@ extern "system" fn hook_ui_image_apply_tex(
 }
 
 /// Lazily creates a 256x256 `DXGI_FORMAT_R8G8B8A8_UNORM` `grcTexture` holding
-/// one installed phone app icon. The two textures have independent storage.
+/// one immutable icon variant. The same ID always serves the same pixels.
 fn get_or_create_custom_icon_texture(fns: &TitleFns, tiled_id: u64) -> *mut c_void {
-    let Some(entry) = tile::icon(tiled_id) else { return std::ptr::null_mut(); };
-    let slot = &entry.texture_ptr;
+    let Some((entry, icon)) = tile::icon(tiled_id) else { return std::ptr::null_mut(); };
+    let slot = &icon.texture_ptr;
     let existing = slot.load(Ordering::Acquire);
     if existing != 0 {
         return existing as *mut c_void;
@@ -1503,7 +1577,7 @@ fn get_or_create_custom_icon_texture(fns: &TitleFns, tiled_id: u64) -> *mut c_vo
         return existing as *mut c_void;
     }
 
-    let tex = create_rgba_texture(fns, entry.pixels, 256, entry.name.to_str().unwrap_or("Phone"));
+    let tex = create_rgba_texture(fns, icon.pixels, 256, entry.name.to_str().unwrap_or("Phone"));
     if !tex.is_null() {
         slot.store(tex as usize, Ordering::Release);
     }
@@ -1558,7 +1632,7 @@ fn create_rgba_texture(fns: &TitleFns, pixels: &'static [u8], size: u16, label: 
 
 /// Detour for `FUN_144037a10` (`Scaleform::LoadTiledTexture`).
 ///
-/// Serves the Digamma and Plexify `grcTexture`s through the exact
+/// Serves the installed players' `grcTexture`s through the exact
 /// same `LoadTiledTexture` -> `CreateGfxImage` pipeline used by stock phone icons.
 extern "system" fn hook_load_tiled_texture(
     loader: *mut c_void,

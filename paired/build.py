@@ -1,5 +1,6 @@
-"""Build a single, offline VODKA phone host for Digamma and Spotiϝy."""
+"""Build one offline VODKA phone host for Digamma, Spotify and Plex."""
 from argparse import ArgumentParser
+from itertools import combinations
 import os
 from pathlib import Path
 import shutil
@@ -11,23 +12,8 @@ OUT = HERE / "build"
 MUSIC = HERE.parent / "build"
 DIGAMMA = HERE.parent.parent / "Digamma" / "build"
 PC = DIGAMMA / "pc"
+VIDEO = HERE.parent.parent / "PlexVideo-PC/build/mods/PlexVideo"
 TRIPLE = "x86_64-pc-windows-msvc"
-
-
-def assets():
-    OUT.mkdir(exist_ok=True)
-    for name, source, size in (
-        ("digamma.rgba", PC / "assets/icon.rgba", 256 * 256 * 4),
-        ("plexify.rgba", MUSIC / "icon.rgba", 256 * 256 * 4),
-        ("splash.bgra", PC / "phone/src/splash.bgra", 864 * 1536 * 4),
-    ):
-        if not source.is_file() and name in {"digamma.rgba", "splash.bgra"}:
-            source = HERE / "assets" / name
-        if not source.is_file() or source.stat().st_size != size:
-            raise SystemExit(f"Missing or invalid phone artwork {source}")
-        dest = OUT / name
-        if not dest.exists() or dest.read_bytes() != source.read_bytes():
-            shutil.copyfile(source, dest)
 
 
 def environment():
@@ -53,7 +39,7 @@ def environment():
 
 
 def build(test=False):
-    assets()
+    OUT.mkdir(exist_ok=True)
     env = environment()
     cargo = shutil.which("cargo", path=env["PATH"])
     if not cargo:
@@ -61,27 +47,35 @@ def build(test=False):
     flags = ["--release", "--locked", "--offline", "--lib", "--target", TRIPLE,
              "--no-default-features", "--features", "phone"]
     if test:
-        with TemporaryDirectory(dir=OUT) as scratch:
-            # Never run tests in an installed mod folder or import its settings.
-            env.pop("DIGAMMA_TEST_IMAGE", None)
-            env.pop("DIGAMMA_TEST_GPU", None)
-            env["PAIRED_TEST_ROOT"] = scratch
-            # Run in separate processes so each test sees a fresh app list.
-            for app, folder in [("Plexify", MUSIC / "mods"), ("Digamma", PC)]:
-                if app == "Digamma" and not (folder / app / "Player.dll").is_file():
-                    print("Digamma player absent. Skipping dual-app integration tests.")
-                    break
-                dll = Path(scratch) / app / "Player.dll"
-                dll.parent.mkdir()
-                shutil.copyfile(folder / app / "Player.dll", dll)
-                if app == "Plexify":
-                    env["PAIRED_TEST_APPS"] = "Spotiϝy"
-                    subprocess.run([cargo, "test", *flags, "only_installed_entries"],
-                                   cwd=HERE, env=env, check=True)
+        # Never run tests in an installed mod folder or import its settings.
+        env.pop("DIGAMMA_TEST_IMAGE", None)
+        env.pop("DIGAMMA_TEST_GPU", None)
+        available = []
+        for label, folder in [("Digamma", PC / "Digamma"), ("Spotify", MUSIC / "mods/Plexify"),
+                              ("Plex", VIDEO)]:
+            if (folder / "Player.dll").is_file():
+                available.append((label, folder))
             else:
-                env["PAIRED_TEST_APPS"] = "Digamma,Spotiϝy"
-                subprocess.run([cargo, "test", *flags, "--", "--test-threads=1"],
-                               cwd=HERE, env=env, check=True)
+                print(f"{label} player absent. Skipping that integration.")
+        if not available:
+            raise SystemExit("Build at least one phone player before testing.")
+        # Each process snapshots its installed apps once. Exercise placement,
+        # activation and actual native frames for every available combination.
+        for size in range(1, len(available) + 1):
+            for subset in combinations(available, size):
+                with TemporaryDirectory(dir=OUT) as scratch:
+                    env["PAIRED_TEST_ROOT"] = scratch
+                    env["PAIRED_TEST_APPS"] = ",".join(label for label, _ in subset)
+                    print(f"Testing {env['PAIRED_TEST_APPS']}", flush=True)
+                    # The intro preference test also runs without a Digamma DLL.
+                    (Path(scratch) / "Digamma").mkdir()
+                    for _, folder in subset:
+                        dest = Path(scratch) / folder.name
+                        dest.mkdir(exist_ok=True)
+                        shutil.copyfile(folder / "Player.dll", dest / "Player.dll")
+                    quiet = [] if size == len(available) else ["--quiet"]
+                    subprocess.run([cargo, "test", *flags, *quiet, "--", "--test-threads=1"],
+                                   cwd=HERE, env=env, check=True)
     subprocess.run([cargo, "build", *flags], cwd=HERE, env=env, check=True)
     shutil.copyfile(OUT / "target" / TRIPLE / "release/digamma.dll", OUT / "Digamma.dll")
     print("Built", OUT / "Digamma.dll")

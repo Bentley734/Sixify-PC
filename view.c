@@ -155,13 +155,13 @@ static void waveform(int x,int y,COLORREF ink)
     for (int i=0;i<6;++i) round_box(x+i*5,y-height[i]/2,3,height[i],1,ink);
 }
 
-static void brand_icon(void)
+static void brand_icon(enum menu_style effective_style, int left, int top)
 {
     GdiFlush();
     for (int y=0; y<HEADER_SIZE; ++y) {
-        uint32_t *row = (uint32_t *)pixels + (2*18+y)*PC_WIDTH + 2*20;
+        uint32_t *row = (uint32_t *)pixels + (2*top+y)*PC_WIDTH + 2*left;
         for (int x=0; x<HEADER_SIZE; ++x) {
-            uint32_t src = header_icon[y][x];
+            uint32_t src = header_icon[effective_style][y][x];
             row[x] = mix(row[x],src,src>>24,255);
         }
     }
@@ -170,7 +170,7 @@ static void brand_icon(void)
 static void heading(const struct screen *u)
 {
     COLORREF brand = is_coast(style) ? INK(0xfff0db) : look->accent;
-    brand_icon();
+    brand_icon(icon_style(u),20,18);
     label(64,19,180,32,BRAND,brand,"Spotiϝy",DT_LEFT);
     panel(275,18,136,36,18,0);
     icon(296,36,0xe7f5,look->accent,0);
@@ -283,11 +283,11 @@ static void list_view(const struct screen *u)
 
 static void settings_view(const struct screen *u)
 {
-    static const char *const names[] = {"Menu style","Volume","Sync library","Stop playback"};
-    static const wchar_t symbols[] = {0xe790,0xe995,0xe72c,0xe71a};
+    static const char *const names[] = {"Menu style","App icon","Volume","Sync library","Stop playback"};
+    static const wchar_t symbols[] = {0xe790,0xe8b9,0xe995,0xe72c,0xe71a};
     char percent[20];
     snprintf(percent,sizeof percent,"%d%%",u->volume);
-    const char *values[] = {style_names[style],percent,
+    const char *values[] = {style_names[style],u->icon_choice ? style_names[icon_style(u)] : "Match theme",percent,
                             u->syncing ? "Syncing…" : "Refresh",u->track->key[0] ? "Stop" : "Idle"};
     for (int i=0;i<SETTINGS_COUNT;++i) {
         int active = u->cursor == i, y = SETTING_TOP + SETTING_STRIDE*i;
@@ -317,6 +317,23 @@ static void settings_view(const struct screen *u)
             round_box(x+11,519,16,9,4,p->accent);
         }
         label(30,549,372,36,MONO,look->secondary,"Use ← or → to preview. Changes save automatically.",DT_CENTER);
+    } else if (u->cursor == APP_ICON) {
+        label(36,417,305,35,BODY,look->text,values[APP_ICON],DT_LEFT);
+        char count[14];
+        snprintf(count,sizeof count,"%d / %d",u->icon_choice+1,ICON_CHOICES);
+        label(322,417,70,35,SMALL,look->accent,count,DT_RIGHT);
+        for (int i=0;i<ICON_CHOICES;++i) {
+            int x = ICON_LEFT + ICON_STRIDE*i;
+            int active = i == u->icon_choice;
+            if (active) round_box(x,ICON_TOP,40,40,20,look->accent);
+            if (i) brand_icon((enum menu_style)(i-1),x+2,ICON_TOP+2);
+            else {
+                round_box(x+2,ICON_TOP+2,36,36,18,look->panel);
+                icon(x+20,ICON_TOP+20,0xe71b,look->accent,0);
+            }
+        }
+        label(30,549,372,36,MONO,look->secondary,u->icon_choice ?
+              "Keep this icon when the menu style changes." : "The icon follows your menu style.",DT_CENTER);
     } else {
         const char *info = u->cursor == LEVEL ? "Adjust Spotiϝy volume with ← or →. Music plays through your default Windows audio device." :
             u->cursor == STOP ? "Stop the music and keep your queue for next time." : u->message;
