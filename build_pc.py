@@ -1,0 +1,185 @@
+"""Build Spotiϝy for iFruit as a VODKA mod and standalone Windows player. Python 3.10+ and Pillow."""
+from argparse import ArgumentParser
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from zipfile import ZipFile, ZIP_DEFLATED
+import hashlib
+import os
+import shutil
+import subprocess
+import sys
+
+from PIL import Image
+
+ROOT = Path(__file__).resolve().parent
+BUILD = ROOT / "build"
+DATA = BUILD / "mods/Plexify"
+ICON = "assets/icon.png"
+HEADER_SIZE = 72
+FLAGS = ["-std=c11", "-O2", "-Wall", "-Wextra", "-Werror", "-fms-extensions", "-I."]
+UI = ["-lgdi32", "-lxinput1_4"]
+ART = ["-lole32", "-lwindowscodecs"]
+
+
+def run(*parts, cwd=ROOT):
+    subprocess.run(parts, check=True, cwd=cwd)
+
+
+def resources(toolchain):
+    with Image.open(ROOT / ICON) as im:
+        icon = im.convert("RGBA").resize((256, 256), Image.Resampling.LANCZOS)
+        (BUILD / "icon.rgba").write_bytes(icon.tobytes())
+        # Pack the same transparent artwork into the player's native BGRX layout
+        # with the alpha byte in the high bits. No external file is needed at runtime.
+        side = HEADER_SIZE
+        header = im.convert("RGBA").resize((side, side), Image.Resampling.LANCZOS)
+        with (BUILD / "header_icon.h").open("w", encoding="ascii") as out:
+            out.write(f"enum {{ HEADER_SIZE = {side} }};\n")
+            out.write("static const uint32_t header_icon[HEADER_SIZE][HEADER_SIZE] = {\n")
+            for y in range(side):
+                row = (header.getpixel((x, y)) for x in range(side))
+                out.write("    {" + ",".join(f"0x{a:02x}{r:02x}{g:02x}{b:02x}" for r,g,b,a in row) + "},\n")
+            out.write("};\n")
+        (BUILD / "preview").mkdir(exist_ok=True)
+        icon.save(BUILD / "preview/icon.png")
+        icon.save(BUILD / "icon.ico", sizes=[(16, 16), (32, 32), (48, 48), (256, 256)])
+    (BUILD / "icon.rc").write_text('1 ICON "icon.ico"\n')
+    run(toolchain / "llvm-windres.exe", "-i", "icon.rc", "-o", "icon.o", "-O", "coff", cwd=BUILD)
+
+
+def screenshots(folder):
+    docs = BUILD / "preview"
+    docs.mkdir(exist_ok=True)
+
+    # Check rendered pixels on a solid background, including transparent
+    # corners. The phone frame must contain the tile artwork beside the title.
+    with Image.open(ROOT / ICON) as src:
+        mark = src.convert("RGBA").resize((HEADER_SIZE, HEADER_SIZE), Image.Resampling.LANCZOS)
+    raw = (folder / "now-0.bgra").read_bytes()
+    frame = Image.frombytes("RGB", (864, 1536), raw, "raw", "BGRX")
+    crop = frame.crop((40, 36, 40+HEADER_SIZE, 36+HEADER_SIZE))
+    for i in range(HEADER_SIZE**2):
+        xy = (i % HEADER_SIZE, i // HEADER_SIZE)
+        color = crop.getpixel(xy)
+        r,g,b,a = mark.getpixel(xy)
+        if a == 255:
+            assert color == (r,g,b), "Incorrect icon colors in the phone header"
+        if a == 0:
+            assert color == (242,242,247), "Icon background obscures the theme"
+
+    def read(name):
+        raw = (folder / (name + ".bgra")).read_bytes()
+        return Image.frombytes("RGB", (864, 1536), raw, "raw", "BGRX").resize(
+            (360, 640), Image.Resampling.LANCZOS)
+
+    def sheet(file, rows):
+        out = Image.new("RGB", (len(rows[0])*368+8, len(rows)*648+8), "#141722")
+        for y, row in enumerate(rows):
+            for x, screen in enumerate(row):
+                out.paste(read(screen), (8+368*x, 8+648*y))
+        out.save(docs / (file + ".png"))
+
+    for page in ("library", "now", "settings"):
+        sheet(page, [[f"{page}-{i}" for i in indices] for indices in ((0, 2, 4, 5), (1, 3, 6, 7))])
+    sheet("preview", [["now-7", "library-4", "settings-3"]])
+    sheet("screens", [["empty-0", "queue-0", "keyboard-0", "search-0"]])
+    sheet("spotify", [["now-7", "library-7", "settings-7", "volume-7"]])
+
+
+def tests(cc):
+    with TemporaryDirectory(dir=BUILD) as tmp:
+        work = Path(tmp)
+
+        def check(name, *inputs, args=()):
+            exe = work / (name + ".exe")
+            run(cc, *FLAGS, "tests/" + name + ".c", *inputs, "-o", exe)
+            subprocess.run([exe, *args], cwd=work, timeout=60, check=True)
+
+        check("library_test", "library.c", args=["config.txt"])
+        check("art_test", "art.c", "library.c", *ART)
+        check("resample_test")
+        for name in ("audio_buffer_test", "audio_queue_test"):
+            check(name, "library.c", "http.c", "-lwinhttp")
+        check("windows_audio_test")
+        check("app_test", "view.c", *UI)
+        screenshots(work)
+    run(sys.executable, "tests/audio_test.py", "--cc", cc)
+    run(sys.executable, "tests/flow_test.py", "--cc", cc)
+    # Windows PowerShell must load its own Utility module even when the
+    # build was started by PowerShell 7 with a different PSModulePath.
+    env = os.environ.copy()
+    env.pop("PSMODULEPATH", None)
+    subprocess.run(["powershell.exe", "-NoProfile", "-File", "tests/install_test.ps1"],
+                   cwd=ROOT, env=env, check=True)
+
+
+def package():
+    zip_path = BUILD / "Spotify-PC-win64.zip"
+    with ZipFile(zip_path, "w", ZIP_DEFLATED, compresslevel=9) as archive:
+        for path in [BUILD / "mods/Digamma.dll", DATA / "Player.dll", DATA / "Spotify.exe",
+                     DATA / "plex.txt.example"]:
+            archive.write(path, path.relative_to(BUILD))
+        for name in ("Install.ps1", "README.md", "NOTICE.txt", "LICENSE"):
+            archive.write(ROOT / name, name)
+        # Keep the installation guide and the bundled source readable offline.
+        for screen in ("icon", "preview", "screens", "library"):
+            name = f"docs/{screen}.png"
+            archive.write(BUILD / "preview" / (screen + ".png"), name)
+            archive.write(BUILD / "preview" / (screen + ".png"), "source/" + name)
+        # Include the exact matching sources. Never package configs, builds, caches or user files.
+        sources = []
+        for pattern in ("*.c", "*.h", "build_pc.py", "Install.ps1", "LICENSE", "NOTICE.txt",
+                        "README.md", "plex.txt.example", ".gitignore", ".gitattributes", "paired/.gitignore", "tests/*.py", "tests/*.c",
+                        "tests/*.ps1", "tests/tone.mp3", ICON, "vendor/dr_mp3.*",
+                        "paired/*.py", "paired/Cargo.*", "paired/LICENSE*", "paired/README.md", "paired/src/**/*.rs"):
+            sources.extend(ROOT.glob(pattern))
+        for path in sorted(set(sources)):
+            archive.write(path, Path("source") / path.relative_to(ROOT))
+        for name in ("splash.bgra", "digamma.rgba"):
+            archive.write(ROOT / "paired/build" / name, "source/paired/assets/" + name)
+    with ZipFile(zip_path) as archive:
+        assert not archive.testzip()
+    print(zip_path, hashlib.sha256(zip_path.read_bytes()).hexdigest())
+
+
+def main():
+    parser = ArgumentParser(description=__doc__)
+    parser.add_argument("--toolchain", type=Path, help="LLVM-MinGW bin folder")
+    parser.add_argument("--test", action="store_true")
+    parser.add_argument("--desktop", action="store_true", help="skip the Rust phone adapter")
+    parser.add_argument("--offline", action="store_true", help="paired builds always use cached Rust crates")
+    parser.add_argument("--package", action="store_true")
+    args = parser.parse_args()
+    if args.package and args.desktop:
+        parser.error("The full ZIP requires the phone adapter")
+    name = "x86_64-w64-mingw32-clang.exe"
+    local = ROOT.parent / "Digamma/build/toolchain/bin"
+    tools = (args.toolchain or (local if (local / name).exists() else Path(shutil.which(name) or name).parent)).resolve()
+    cc = tools / name
+    if not cc.is_file():
+        parser.error("Point --toolchain to LLVM-MinGW's bin directory")
+    DATA.mkdir(parents=True, exist_ok=True)
+    resources(tools)
+    objects = []
+    for item in ("library", "art", "http", "player", "windows_audio", "app", "view"):
+        path = BUILD / (item + ".o")
+        run(cc, *FLAGS, "-c", item + ".c", "-o", path)
+        objects.append(path)
+    run(cc, "-shared", "-s", *objects, "-o", DATA / "Player.dll", "-Wl,--out-implib,build/player.a",
+        *UI, *ART, "-lwinhttp", "-lwinmm")
+    run(cc, *FLAGS, "-s", "desktop.c", "build/player.a", "build/icon.o", "-o", DATA / "Spotify.exe",
+        "-mwindows", "-lgdi32", "-lwinmm")
+    shutil.copyfile(ROOT / "plex.txt.example", DATA / "plex.txt.example")
+    if args.test or args.package:
+        tests(cc)
+    if not args.desktop:
+        run(sys.executable, "paired/build.py", *(["--test"] if args.test or args.package else []))
+        shutil.copyfile(ROOT / "paired/build/Digamma.dll", BUILD / "mods/Digamma.dll")
+        shutil.copyfile(ROOT / "Install.ps1", BUILD / "Install.ps1")
+    if args.package:
+        package()
+    print("Built", DATA)
+
+
+if __name__ == "__main__":
+    main()

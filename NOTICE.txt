@@ -1,0 +1,64 @@
+Spotiϝy for iFruit on Windows x64
+GNU GPL version 3. See LICENSE and the notices in individual source files.
+The release ZIP includes its corresponding source in the source directory.
+
+Plexify by Bentley734
+https://github.com/Bentley734/Plexify
+The music library, navigation and queue are adapted from the Plexify 0.2.0
+preview. The Plex transcoding and decoder are based on the earlier Plexify
+radio. Thanks to hadobedo for FruityFish and to mastersword64 for the
+original radio research. No GTA6-FM code is included.
+The phone tile and Windows app icon use the supplied neon palms artwork.
+The original transparent PNG is included in source/assets/icon.png.
+
+Digamma-PC by Bentley734, GNU GPL version 3 or later
+https://github.com/Bentley734/Digamma-PC
+Original Windows theme artwork and palettes, desktop window, controller
+routing and VODKA phone integration. The PC port includes the eight
+menu styles and a new music interface.
+
+VODKA phone renderer, GNU GPL version 3 only
+larp-phone-mod 1.0.1 by aaddrruuss
+https://github.com/aaddrruuss/larp-phone-mod/tree/4406d43eea249800cb8f4a37fd61f701cab47ef3
+Derived from ReVIctory by zeex64, SovietBearz0r and contributors
+https://github.com/ReTerryDavis/ReVIctory
+This version supplies both Spotiϝy and optional Digamma phone tiles, with
+one shared framebuffer and independent players. Rust dependencies and
+exact versions are recorded in paired/Cargo.toml and paired/Cargo.lock.
+The Digamma splash screen and icon are the user's supplied artwork.
+
+Earlier Windows audio work
+Credit for the original wave player approach also goes to VI-Patch by ZiZc3
+and GTA-VI-Spotify-Radio by c4k3ss, v0.3.2-rc.3.
+https://github.com/c4k3ss/GTA-VI-Spotify-Radio
+
+MIT License
+
+Copyright (c) 2026 c4k3ss
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+dr_mp3 by David Reid, public domain or MIT
+https://github.com/mackron/dr_libs
+See vendor/dr_mp3.source.txt for the pinned source and vendor/dr_mp3.h
+for its licenses. The MP3 in tests is a synthesized test tone.
+
+Spotiϝy for iFruit is an independent mod. It is unaffiliated with Plex, Spotify,
+Rockstar Games and the developers of the other projects mentioned here.
+No game, personal media library or server configuration is included.

@@ -1,0 +1,17 @@
+/build/
+/phone/
+/paired/build/
+/paired/target/
+/dist/
+*.zip
+*.dll
+*.exe
+*.pdb
+__pycache__/
+*.pyc
+plex.txt
+settings.txt
+queue.txt
+*.txt.new
+player.lock
+*.log

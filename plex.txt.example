@@ -1,0 +1,10 @@
+# Copy to plex.txt next to Player.dll. Keep the copy private.
+# Use your Plex server origin only, with no /web or query string.
+url=http://192.168.1.10:32400
+token=
+# Optional. Choose a music library by name or numeric ID, or one playlist.
+library=
+section_id=
+playlist=
+playlist_id=
+limit=0
