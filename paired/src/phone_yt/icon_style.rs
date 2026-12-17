@@ -1,29 +1,19 @@
-//! Per-app menu styles shared by iFruit icons and launch frames. SPDX-License-Identifier: GPL-3.0-only
-use super::player::{HEIGHT, WIDTH};
+//! Per-app iFruit icon choices. SPDX-License-Identifier: GPL-3.0-only
 use crate::phone_screen::PhoneApp;
 use std::io::Read;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use windows::Win32::{
-    Foundation::{E_INVALIDARG, RPC_E_CHANGED_MODE},
-    Graphics::Imaging::{
-        CLSID_WICImagingFactory, CLSID_WICPngDecoder, GUID_WICPixelFormat32bppBGRA,
-        IWICBitmapDecoder, IWICImagingFactory,
-        WICConvertBitmapSource, WICDecodeMetadataCacheOnDemand,
-    },
-    System::Com::{CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx, CoUninitialize},
-};
 
 const IPHONE: usize = 0;
 const MENU_STYLE: usize = 6; // pc/ui.h, independent of the controller skin at byte 0
 const VICE_PINK_DARK: usize = 7;
 const COUNT: usize = 8;
-pub(super) const APPS: [PhoneApp; 3] = [PhoneApp::Digamma, PhoneApp::Plexify, PhoneApp::PlexVideo];
+// GameShark has a single fixed icon and no stored theme preferences.
+pub(super) const THEMED_APPS: [PhoneApp; 3] = [PhoneApp::Digamma, PhoneApp::Plexify, PhoneApp::PlexVideo];
 
-// One manifest in pc/ui.h order. Only the selected splash is decoded.
+// One manifest in pc/ui.h order.
 // Use distinct caches so a theme change in one app cannot retheme the others.
 pub(super) struct ThemeSet {
     pub icons: [&'static [u8; 256*256*4]; COUNT],
-    art: [&'static [u8]; COUNT],
     default: usize,
     selected: AtomicUsize,
 }
@@ -36,7 +26,6 @@ macro_rules! styles {
     ($dir:literal, $fallback:expr, $($name:literal),+) => {
         ThemeSet {
             icons: [$(include_bytes!(concat!("../../assets/icons/", $dir, $name, ".rgba"))),+],
-            art: [$(include_bytes!(concat!("../../assets/intro/", $dir, $name, ".png"))),+],
             default: $fallback,
             selected: AtomicUsize::new($fallback),
         }
@@ -52,7 +41,7 @@ fn themes(app: PhoneApp) -> Option<&'static ThemeSet> {
         PhoneApp::Digamma => Some(&DIGAMMA),
         PhoneApp::Plexify => Some(&SIXIFY),
         PhoneApp::PlexVideo => Some(&NETSIX),
-        PhoneApp::None => None,
+        PhoneApp::GameShark | PhoneApp::None => None,
     }
 }
 
@@ -60,7 +49,7 @@ pub(super) fn selected(app: PhoneApp) -> usize {
     themes(app).map_or(0, |set| set.selected.load(Ordering::Acquire))
 }
 
-// Keep the menu (also the launch frame) separate from the effective home icon.
+// Keep the menu separate from the effective home icon.
 // The players store zero for Match theme and 1..=8 for a fixed icon.
 #[derive(Debug, PartialEq, Eq)]
 pub(super) struct Appearance {
@@ -79,7 +68,6 @@ impl Appearance {
 }
 
 // Read only on startup, launch, change and exit. Tile lookups never touch disk.
-// Return the menu style for the splash, even when the icon is pinned.
 pub(super) fn refresh(app: PhoneApp) -> usize {
     let Some(set) = themes(app) else { return IPHONE };
     let appearance = current(app);
@@ -104,7 +92,7 @@ pub(super) fn current(app: PhoneApp) -> Appearance {
         }
         PhoneApp::Plexify => open("settings.txt").and_then(music_style).unwrap_or(default),
         PhoneApp::PlexVideo => open("prefs.bin").and_then(video_style).unwrap_or(default),
-        PhoneApp::None => default,
+        PhoneApp::GameShark | PhoneApp::None => default,
     }
 }
 
@@ -161,51 +149,11 @@ fn read_style(reader: impl Read) -> usize {
     if style < COUNT { style } else { IPHONE }
 }
 
-pub(super) fn frame(app: PhoneApp, style: usize) -> windows::core::Result<Vec<u8>> {
-    let set = themes(app).ok_or_else(|| windows::core::Error::from_hresult(E_INVALIDARG))?;
-    struct ComGuard;
-    impl Drop for ComGuard {
-        fn drop(&mut self) {
-            // SAFETY: one guard per successful initialization on this worker.
-            unsafe { CoUninitialize() }
-        }
-    }
-
-    // SAFETY: the worker owns these interfaces and drops them before the guard.
-    // The read-only memory stream is backed by static, embedded PNG data.
-    unsafe {
-        let _com = match CoInitializeEx(None, COINIT_MULTITHREADED) {
-            RPC_E_CHANGED_MODE => None, // Reuse the worker's existing apartment.
-            status => {
-                status.ok()?;
-                Some(ComGuard)
-            }
-        };
-        let factory: IWICImagingFactory =
-            CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER)?;
-        let stream = factory.CreateStream()?;
-        stream.InitializeFromMemory(set.art.get(style).copied().unwrap_or(set.art[set.default]))?;
-        let decoder: IWICBitmapDecoder =
-            CoCreateInstance(&CLSID_WICPngDecoder, None, CLSCTX_INPROC_SERVER)?;
-        decoder.Initialize(&stream, WICDecodeMetadataCacheOnDemand)?;
-        let image = decoder.GetFrame(0)?;
-        let (mut w, mut h) = (0, 0);
-        image.GetSize(&mut w, &mut h)?;
-        if (w, h) != (WIDTH, HEIGHT) {
-            return Err(windows::core::Error::from_hresult(E_INVALIDARG));
-        }
-        let bgra = WICConvertBitmapSource(&GUID_WICPixelFormat32bppBGRA, &image)?;
-        let mut pixels = vec![0u8; (WIDTH * HEIGHT * 4) as usize];
-        bgra.CopyPixels(std::ptr::null(), WIDTH * 4, &mut pixels)?;
-        Ok(pixels)
-    }
-}
-
 #[test]
-fn all_apps_have_distinct_round_icons_and_opaque_launch_screens() {
+fn all_apps_have_distinct_round_icons() {
     use std::hash::{DefaultHasher, Hash, Hasher};
     let mut seen = std::collections::HashSet::new();
-    for app in APPS {
+    for app in THEMED_APPS {
         let set = themes(app).unwrap();
         for (style, icon) in set.icons.iter().enumerate() {
             let mut hash = DefaultHasher::new();
@@ -218,13 +166,6 @@ fn all_apps_have_distinct_round_icons_and_opaque_launch_screens() {
                 if r2 > 129.0*129.0 { assert_eq!(pixel[3], 0); }
                 if r2 < 124.0*124.0 { assert!(pixel[3] >= 245, "{app:?} style {style}, pixel {i}"); }
             }
-            let pixels = frame(app, style).unwrap();
-            assert_eq!(pixels.len(), 864 * 1536 * 4);
-            assert!(pixels.chunks_exact(4).all(|px| px[3] == 255));
-            let mut hash = DefaultHasher::new();
-            pixels.hash(&mut hash);
-            assert!(seen.insert(hash.finish()), "duplicate intro at {app:?} style {style}");
-            if style == set.default { assert!(frame(app, usize::MAX).unwrap() == pixels); }
         }
     }
 }
@@ -249,7 +190,7 @@ fn media_settings_match_each_players_storage() {
 }
 
 #[test]
-fn fixed_icons_are_independent_of_the_launch_palette() {
+fn fixed_icons_are_independent_of_the_menu_palette() {
     for menu in 0..COUNT {
         for choice in 0..=COUNT as u8 {
             let icon = if choice == 0 { menu } else { choice as usize - 1 };

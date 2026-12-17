@@ -128,7 +128,7 @@ def tests(cc):
 
 
 def package():
-    zip_path = BUILD / "Sixify-PC-v0.1.2-win64.zip"
+    zip_path = BUILD / "Sixify-PC-v0.1.3-win64.zip"
     with ZipFile(zip_path, "w", ZIP_DEFLATED, compresslevel=9) as archive:
         for path in [BUILD / "mods/Digamma.dll", DATA / "Player.dll", DATA / "Sixify.exe",
                      DATA / "plex.txt.example"]:
@@ -140,24 +140,19 @@ def package():
             name = f"docs/{screen}.png"
             archive.write(BUILD / "preview" / (screen + ".png"), name)
             archive.write(BUILD / "preview" / (screen + ".png"), "source/" + name)
-        archive.write(ROOT / "docs/pc-splashes.png", "docs/pc-splashes.png")
         archive.write(ROOT / "docs/pc-digamma-icons.png", "docs/pc-digamma-icons.png")
-        for kind in ["icons", "splashes"]:
-            name = f"docs/pc-spotify-{kind}.png"
-            archive.write(ROOT / name, name)
+        archive.write(ROOT / "docs/pc-spotify-icons.png", "docs/pc-spotify-icons.png")
         # Include the exact matching sources. Never package configs, builds, caches or user files.
         sources = []
         for pattern in ("*.c", "*.h", "build_pc.py", "Install.ps1", "LICENSE", "NOTICE.txt",
                         "README.md", "plex.txt.example", ".gitignore", ".gitattributes", "paired/.gitignore", "tests/*.py", "tests/*.c",
                         "tests/*.ps1", "tests/tone.mp3", ICON, "vendor/dr_mp3.*",
                         "paired/*.py", "paired/Cargo.*", "paired/LICENSE*", "paired/README.md", "paired/src/**/*.rs",
-                        "paired/assets/intro/*.png", "paired/assets/icons/*.rgba", "paired/artwork/icons/*.png",
+                        "paired/assets/icons/*.rgba", "paired/artwork/icons/*.png",
                         "paired/artwork/icons.ps1", "paired/artwork/icons/*/*.png",
-                        "paired/assets/intro/*/*.png", "paired/assets/icons/*/*.rgba", "paired/assets/headers/spotify/*.bgra",
-                        "paired/artwork/render-media.c", "paired/artwork/render-media.ps1",
-                        "docs/pc-spotify-icons.png", "docs/pc-spotify-splashes.png", "docs/pc-plex-icons.png", "docs/pc-plex-splashes.png",
-                        "docs/pc-digamma-icons.png", "docs/pc-icon-pickers.png", "paired/assets/plexvideo.rgba", "paired/artwork/*.png", "paired/artwork/render.c",
-                        "paired/artwork/render.ps1", "paired/artwork/prompts.md", "docs/pc-splashes.png"):
+                        "paired/assets/icons/*/*.rgba", "paired/assets/headers/spotify/*.bgra",
+                        "docs/pc-spotify-icons.png", "docs/pc-plex-icons.png",
+                        "docs/pc-digamma-icons.png", "docs/pc-icon-pickers.png", "paired/assets/gameshark.rgba", "paired/assets/plexvideo.rgba"):
             sources.extend(ROOT.glob(pattern))
         for path in sorted(set(sources)):
             archive.write(path, Path("source") / path.relative_to(ROOT))

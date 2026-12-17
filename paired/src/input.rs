@@ -123,10 +123,10 @@ unsafe extern "system" fn xinput_state(slot: u32, out: *mut XState) -> u32 {
             *latest = Some((pad, Instant::now()));
         }
         XHELD.fetch_or(pad.buttons, Ordering::Relaxed);
-        // Media players only consume buttons. Retain both sticks and triggers
+        // Media players and GameShark consume buttons. Retain sticks and triggers
         // for driving. Digamma keeps its own controller profile.
         use phone_screen::PhoneApp;
-        if matches!(phone_screen::active_app(), PhoneApp::Plexify | PhoneApp::PlexVideo) {
+        if matches!(phone_screen::active_app(), PhoneApp::Plexify | PhoneApp::PlexVideo | PhoneApp::GameShark) {
             state.pad.buttons = 0;
         } else {
             state.pad = XPad::default();

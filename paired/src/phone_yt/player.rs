@@ -1,5 +1,5 @@
 //! Sole owner of the native frame producers. SPDX-License-Identifier: GPL-3.0-only
-use super::intro_style;
+use super::icon_style;
 use crate::phone_screen::{self as screen, PhoneApp, Session, diag_log};
 use std::os::windows::ffi::{OsStrExt, OsStringExt};
 use std::path::{Path, PathBuf};
@@ -19,7 +19,6 @@ const FRAME_MENU_STYLE_CHANGED: i32 = 3; // Digamma pc/player.h
 const FRAME_LOCKED_STYLE_CHANGED: i32 = 4; // Sixify and Netsix v2
 static PAD_LOCKED: AtomicBool = AtomicBool::new(false);
 const MUSIC_INTERVAL: Duration = Duration::from_millis(100);
-const INTRO_TIME: Duration = Duration::from_secs(1);
 
 pub(super) fn pad_locked() -> bool {
     PAD_LOCKED.load(Ordering::Acquire)
@@ -46,6 +45,7 @@ pub(super) fn player_path(app: PhoneApp) -> Option<PathBuf> {
         PhoneApp::Digamma => "Digamma",
         PhoneApp::Plexify => "Plexify",
         PhoneApp::PlexVideo => "PlexVideo",
+        PhoneApp::GameShark => "GameShark",
         PhoneApp::None => return None,
     };
     Some(player_root()?.join(folder).join("Player.dll"))
@@ -58,6 +58,7 @@ fn load_player(app: PhoneApp) -> Option<Update> {
         PhoneApp::Digamma => (c"digamma_update", None),
         PhoneApp::Plexify => (c"plexify_update_v2", Some(c"plexify_update")),
         PhoneApp::PlexVideo => (c"plexvideo_update_v2", Some(c"plexvideo_update")),
+        PhoneApp::GameShark => (c"gameshark_update", None),
         PhoneApp::None => return None,
     };
     let path = player_path(app)?;
@@ -93,7 +94,7 @@ fn update(player: Update, visible: Option<Session>) -> bool {
     {
         // The player has just committed its menu or icon choice. Refresh on this
         // worker even if the home screen was requested during this update.
-        intro_style::refresh(owner.app());
+        icon_style::refresh(owner.app());
     }
     if screen::session() != owner { return true; }
     if result != 0 {
@@ -106,89 +107,51 @@ fn update(player: Update, visible: Option<Session>) -> bool {
     result >= 0
 }
 
-// The first page belongs to the player worker, like the library and game.
-// Keep the completed session across window focus changes, even when the
-// native player is suspended. Only a new phone launch gets a new first page.
-#[derive(Default)]
-enum LaunchPage {
-    #[default]
-    Closed,
-    Intro(Session, Instant),
-    Player(Session),
-}
-
-impl LaunchPage {
-    fn ready(&mut self, owner: Session, now: Instant,
-             load_intro: impl FnOnce() -> windows::core::Result<Vec<u8>>) -> bool {
-        match *self {
-            Self::Player(session) if session == owner => true,
-            Self::Intro(session, until) if session == owner => {
-                if now < until { return false; }
-                *self = Self::Player(owner);
-                true
-            }
-            _ => match load_intro() {
-                Ok(pixels) => {
-                    screen::submit_frame(owner, WIDTH, HEIGHT, &pixels);
-                    // Give the artwork a full second after decoding.
-                    *self = Self::Intro(owner, now.max(Instant::now()) + INTRO_TIME);
-                    false
-                }
-                Err(error) => {
-                    diag_log(&format!("Skipping {:?} intro: {error}", owner.app()));
-                    *self = Self::Player(owner);
-                    true
-                }
-            }
-        }
-    }
-}
-
 #[derive(Default)]
 struct Players {
-    page: LaunchPage,
     games: Option<Update>,
     music: Option<Update>,
     video: Option<Update>,
+    gameshark: Option<Update>,
     active: Option<(Session, Update)>,
     next_music: Option<Instant>,
 }
 
 impl Players {
     fn tick(&mut self, now: Instant, visible: Option<Session>) {
+        // A close/reopen can race the worker's foreground check. Retire the
+        // old session even if it still matches the worker's stale snapshot.
+        let visible = visible.filter(|&s| s.app() != PhoneApp::None && s == screen::session());
         if let Some((previous, player)) = self.active && Some(previous) != visible {
             // Unlock and let the outgoing app release SDL before giving the
             // next player any input. Games and video suspend exactly once.
             update(player, None);
             // Also cover direct phone closure, older players and loss of focus.
-            intro_style::refresh(previous.app());
+            icon_style::refresh(previous.app());
             PAD_LOCKED.store(false, Ordering::Release);
             self.active = None;
             if previous.app() == PhoneApp::Plexify {
                 self.next_music = Some(now + MUSIC_INTERVAL);
             }
         }
-        // The initial page is a normal frame. Keep servicing the hidden
-        // music player through all intros, including reopening Sixify.
-        let ready = visible.filter(|&owner| {
-            let app = owner.app();
-            app != PhoneApp::None && owner == screen::session() &&
-                self.page.ready(owner, now, || intro_style::frame(app, intro_style::refresh(app)))
-        });
-        if ready.map(Session::app) != Some(PhoneApp::Plexify)
+        // The first visible tick belongs to the native player. Continue
+        // polling music in the background while the phone is elsewhere.
+        if visible.map(Session::app) != Some(PhoneApp::Plexify)
             && let Some(music) = self.music
             && self.next_music.is_none_or(|next| now >= next)
         {
             update(music, None);
             self.next_music = Some(now + MUSIC_INTERVAL);
         }
-        let Some(owner) = ready else { return; };
+        let Some(owner) = visible else { return; };
         if owner != screen::session() { return; }
         let app = owner.app();
+        if self.active.is_none() { icon_style::refresh(app); }
         let slot = match app {
             PhoneApp::Digamma => &mut self.games,
             PhoneApp::Plexify => &mut self.music,
             PhoneApp::PlexVideo => &mut self.video,
+            PhoneApp::GameShark => &mut self.gameshark,
             PhoneApp::None => return,
         };
         if slot.is_none() { *slot = load_player(app); }
@@ -201,7 +164,7 @@ impl Players {
         self.active = Some((owner,player));
         if !update(player, Some(owner)) {
             // Older player builds do not signal style changes.
-            intro_style::refresh(app);
+            icon_style::refresh(app);
             screen::dismiss(owner);
         }
     }
@@ -247,11 +210,6 @@ mod tests {
     use std::sync::Mutex;
 
     static CALLS: Mutex<Vec<&str>> = Mutex::new(Vec::new());
-    fn intro_deadline(players: &Players) -> Instant {
-        let LaunchPage::Intro(_, deadline) = &players.page else { panic!("expected intro") };
-        *deadline
-    }
-
     unsafe extern "C" fn game(show: i32, _: *mut *const u8) -> i32 {
         CALLS.lock().unwrap().push(if show == 1 { "game" } else { "suspend" });
         FRAME_PAD_LOCKED
@@ -265,11 +223,8 @@ mod tests {
     #[test]
     fn music_ticks_while_hidden_without_stealing_input_or_screen() {
         let mut p = Players { games: Some(game), music: Some(music), ..Players::default() };
-        let start = Instant::now();
+        let now = Instant::now();
         screen::open_app(PhoneApp::Plexify);
-        p.tick(start, Some(screen::session()));
-        assert!(p.active.is_none());
-        let now = intro_deadline(&p);
         p.tick(now, Some(screen::session()));
         assert!(pad_locked());
         screen::open_app(PhoneApp::None);
@@ -277,29 +232,20 @@ mod tests {
         assert!(!pad_locked());
         p.tick(now + MUSIC_INTERVAL / 2, None);
         p.tick(now + MUSIC_INTERVAL, None);
-        assert_eq!(&*CALLS.lock().unwrap(), &["background","music","background","background"]);
+        assert_eq!(&*CALLS.lock().unwrap(), &["music","background","background"]);
         CALLS.lock().unwrap().clear();
         screen::open_app(PhoneApp::Digamma);
         p.tick(now + MUSIC_INTERVAL, Some(screen::session()));
+        assert!(pad_locked());
         p.tick(now + MUSIC_INTERVAL * 2, Some(screen::session()));
-        assert!(screen::frame_matches(&intro_style::frame(PhoneApp::Digamma, intro_style::current(PhoneApp::Digamma).menu).unwrap()));
-        assert!(!pad_locked());
-        let live = intro_deadline(&p);
-        // The fixture clock is synthetic. Schedule the next audio poll explicitly.
-        p.next_music = Some(live);
-        p.tick(live, Some(screen::session()));
         assert_eq!(screen::active_app(),PhoneApp::Digamma);
         assert!(pad_locked());
         screen::open_app(PhoneApp::Plexify);
-        p.tick(live, Some(screen::session()));
-        assert!(!pad_locked());
-        p.tick(live + MUSIC_INTERVAL, Some(screen::session()));
-        assert!(p.active.is_none());
-        p.tick(intro_deadline(&p), Some(screen::session()));
+        p.tick(now + MUSIC_INTERVAL * 2, Some(screen::session()));
+        assert!(pad_locked());
         screen::open_app(PhoneApp::None);
-        p.tick(live, None);
-        assert_eq!(&*CALLS.lock().unwrap(), &["background","background","game","suspend",
-            "background","music","background"]);
+        p.tick(now + MUSIC_INTERVAL * 2, None);
+        assert_eq!(&*CALLS.lock().unwrap(), &["game","background","game","suspend","music","background"]);
         assert!(!pad_locked());
     }
 
@@ -317,10 +263,7 @@ mod tests {
         let mut p = Players { video: Some(video), music: Some(songs), ..Players::default() };
         screen::open_app(PhoneApp::PlexVideo);
         let owner = screen::session();
-        p.tick(Instant::now(), Some(owner));
-        let now = intro_deadline(&p);
-        assert!(p.active.is_none());
-        assert_eq!(&*EVENTS.lock().unwrap(), &["tick"]);
+        let now = Instant::now();
         p.tick(now, Some(owner));
         assert!(pad_locked());
         p.tick(now, None); // Focus loss.
@@ -330,72 +273,55 @@ mod tests {
         assert!(pad_locked());
         screen::open_app(PhoneApp::Plexify);
         p.tick(now + MUSIC_INTERVAL, Some(screen::session()));
-        assert_eq!(&*EVENTS.lock().unwrap(), &["tick","tick","show","pause","tick","show","pause"]);
-        let reopened = intro_deadline(&p);
-        p.tick(reopened, Some(screen::session()));
+        assert_eq!(&*EVENTS.lock().unwrap(), &["tick","show","pause","tick","show","pause","music"]);
         screen::open_app(PhoneApp::PlexVideo);
-        p.tick(reopened, Some(screen::session()));
-        p.next_music = Some(intro_deadline(&p));
-        p.tick(intro_deadline(&p), Some(screen::session()));
+        p.tick(now + MUSIC_INTERVAL, Some(screen::session()));
         screen::open_app(PhoneApp::None);
-        p.tick(reopened, None);
-        p.tick(reopened, None);
-        assert_eq!(&EVENTS.lock().unwrap()[7..], &["music","tick","tick","show","pause"]);
+        p.tick(now + MUSIC_INTERVAL, None);
+        p.tick(now + MUSIC_INTERVAL, None);
+        assert_eq!(&EVENTS.lock().unwrap()[7..], &["tick","show","pause"]);
         assert!(!pad_locked());
     }
 
+    unsafe extern "C" fn idle_player(_: i32, _: *mut *const u8) -> i32 { 0 }
+
     #[test]
-    fn first_page_is_replaced_once_per_launch_even_if_focus_is_lost() {
-        use std::io::Write;
-        unsafe extern "C" fn idle(_: i32, _: *mut *const u8) -> i32 { 0 }
-        // build.py creates a fresh test-only player tree below paired/build.
-        let root = player_root().expect("temporary test root");
-        assert!(root.starts_with(Path::new(env!("CARGO_MANIFEST_DIR")).join("build")));
-        let prefs = root.join("Digamma").join("preferences.bin");
-        let iphone = intro_style::frame(PhoneApp::Digamma, 0).unwrap();
-        let vice_pink = intro_style::frame(PhoneApp::Digamma, 5).unwrap();
-        let mut players = Players { games: Some(idle), ..Players::default() };
+    fn first_tick_runs_the_player_without_inserting_a_frame_even_after_focus_loss() {
+        let mut players = Players {
+            games: Some(idle_player), music: Some(idle_player), video: Some(idle_player),
+            gameshark: Some(idle_player),
+            ..Players::default()
+        };
         let now = Instant::now();
         screen::open_app(PhoneApp::None);
-        screen::open_app(PhoneApp::Digamma);
-        let owner = screen::session();
-        players.tick(now, Some(owner));
-        let until = intro_deadline(&players);
-        assert!(until >= now + Duration::from_secs(1));
-        assert!(screen::frame_matches(&iphone));
-        assert!(players.active.is_none());
-        // A changed preference applies only to the next launch.
-        std::fs::File::create_new(&prefs).unwrap()
-            .write_all(&[0, 0, 0, 0, 0, 0, 5, 0, 0, 20]).unwrap();
-        players.tick(now, None);
-        players.tick(until - Duration::from_millis(1), Some(owner));
-        assert!(players.active.is_none());
-        players.tick(until, Some(owner));
-        assert!(players.active.is_some());
-        // If the first player tick produces nothing, the preceding frame
-        // stays intact. There is no blank frame at the one-second boundary.
-        assert!(screen::frame_matches(&iphone));
-        let menu = [42, 17, 3, 255];
-        screen::submit_frame(owner, 1, 1, &menu);
-        for i in 0..200 {
-            screen::open_app(PhoneApp::Digamma);
-            if i % 7 == 0 { players.tick(now, None); }
-            players.tick(now + Duration::from_millis(i * 100), Some(owner));
-            assert!(screen::frame_matches(&menu));
-            assert!(players.active.is_some());
+        for app in icon_style::THEMED_APPS.into_iter().chain([PhoneApp::GameShark]) {
+            screen::open_app(app);
+            let owner = screen::session();
+            players.tick(now, Some(owner));
+            assert_eq!(players.active.map(|(s,_)| s), Some(owner));
+            assert!(screen::frame_matches(&[]));
+            let menu = [42, 17, 3, 255];
+            screen::submit_frame(owner, 1, 1, &menu);
+            for i in 0..20 {
+                let at = now + Duration::from_millis(i * 100);
+                screen::open_app(app);
+                if i % 7 == 0 { players.tick(at, None); }
+                players.tick(at, Some(owner));
+                assert!(screen::frame_matches(&menu));
+                assert_eq!(players.active.map(|(s,_)| s), Some(owner));
+            }
+            screen::open_app(PhoneApp::None);
+            screen::open_app(app);
+            let next = screen::session();
+            assert_ne!(next, owner);
+            players.tick(now, Some(owner));
+            assert!(players.active.is_none() && screen::frame_matches(&[]));
+            players.tick(now, Some(next));
+            assert_eq!(players.active.map(|(s,_)| s), Some(next));
+            assert!(screen::frame_matches(&[]));
+            screen::open_app(PhoneApp::None);
+            players.tick(now, None);
         }
-        screen::open_app(PhoneApp::None);
-        screen::open_app(PhoneApp::Digamma);
-        let next = screen::session();
-        assert_ne!(next, owner);
-        players.tick(now, Some(next));
-        assert!(screen::frame_matches(&vice_pink));
-        std::fs::remove_file(prefs).unwrap();
-        assert!(players.active.is_none());
-        screen::open_app(PhoneApp::None);
-        players.tick(intro_deadline(&players), Some(next));
-        assert!(screen::frame_matches(&[]));
-        assert!(players.active.is_none());
     }
 
     #[test]
@@ -405,17 +331,17 @@ mod tests {
         assert!(root.starts_with(Path::new(env!("CARGO_MANIFEST_DIR")).join("build")));
         let prefs = root.join("Digamma/preferences.bin");
         assert!(!prefs.exists());
-        assert_eq!(intro_style::refresh(PhoneApp::Digamma), 0);
+        assert_eq!(icon_style::refresh(PhoneApp::Digamma), 0);
         std::fs::write(&prefs, [4, 0, 0, 0, 0, 0, 7, 0, 0, 10]).unwrap();
         for app in [PhoneApp::PlexVideo, PhoneApp::Plexify, PhoneApp::Digamma] {
             screen::open_app(app);
             assert!(update(changed, Some(screen::session())));
-            assert_eq!(intro_style::selected(PhoneApp::Digamma), if app == PhoneApp::Digamma { 7 } else { 0 });
+            assert_eq!(icon_style::selected(PhoneApp::Digamma), if app == PhoneApp::Digamma { 7 } else { 0 });
             assert!(!pad_locked());
         }
         screen::open_app(PhoneApp::None);
         std::fs::remove_file(prefs).unwrap();
-        intro_style::refresh(PhoneApp::Digamma);
+        icon_style::refresh(PhoneApp::Digamma);
     }
 
     #[test]
@@ -428,16 +354,15 @@ mod tests {
         let mut players = Players { games: Some(back), ..Players::default() };
         screen::open_app(PhoneApp::Digamma);
         let owner = screen::session();
-        players.page = LaunchPage::Player(owner);
         std::fs::write(&prefs, [0, 0, 0, 0, 0, 0, 6, 0, 0, 10]).unwrap();
         players.tick(Instant::now(), Some(owner));
         assert_eq!(screen::active_app(), PhoneApp::None);
-        assert_eq!(intro_style::selected(PhoneApp::Digamma), 6);
+        assert_eq!(icon_style::selected(PhoneApp::Digamma), 6);
         std::fs::write(&prefs, [0, 0, 0, 0, 0, 0, 3, 0, 0, 10]).unwrap();
         players.tick(Instant::now(), None);
-        assert_eq!(intro_style::selected(PhoneApp::Digamma), 3);
+        assert_eq!(icon_style::selected(PhoneApp::Digamma), 3);
         std::fs::remove_file(prefs).unwrap();
-        assert_eq!(intro_style::refresh(PhoneApp::Digamma), 0);
+        assert_eq!(icon_style::refresh(PhoneApp::Digamma), 0);
     }
 
     #[test]
@@ -447,47 +372,50 @@ mod tests {
         assert!(root.starts_with(Path::new(env!("CARGO_MANIFEST_DIR")).join("build")));
         let music = PhoneApp::Plexify;
         let video = PhoneApp::PlexVideo;
-        let game_style = intro_style::selected(PhoneApp::Digamma);
+        let game_style = icon_style::selected(PhoneApp::Digamma);
         let mp = root.join("Plexify/settings.txt");
         let vp = root.join("PlexVideo/prefs.bin");
         for path in [&mp, &vp] {
             std::fs::create_dir_all(path.parent().unwrap()).unwrap();
             assert!(!path.exists());
         }
-        assert_eq!(intro_style::refresh(music), 7);
-        assert_eq!(intro_style::refresh(video), 7);
+        assert_eq!(icon_style::refresh(music), 7);
+        assert_eq!(icon_style::refresh(video), 7);
         std::fs::write(&mp, "Plexify-PC 1\n2 1 50 0 0\n").unwrap();
         std::fs::write(&vp, [1, 50, 6]).unwrap();
         for app in [music, video] {
             screen::open_app(app);
             assert!(update(changed, Some(screen::session())));
             assert!(pad_locked());
-            assert_eq!(intro_style::selected(music), 2);
-            assert_eq!(intro_style::selected(video), if app == music { 7 } else { 6 });
-            assert_eq!(intro_style::selected(PhoneApp::Digamma), game_style);
+            assert_eq!(icon_style::selected(music), 2);
+            assert_eq!(icon_style::selected(video), if app == music { 7 } else { 6 });
+            assert_eq!(icon_style::selected(PhoneApp::Digamma), game_style);
         }
         PAD_LOCKED.store(false, Ordering::Release);
         screen::open_app(PhoneApp::None);
         for prefs in [mp, vp] { std::fs::remove_file(prefs).unwrap(); }
-        for app in [music, video] { intro_style::refresh(app); }
+        for app in [music, video] { icon_style::refresh(app); }
     }
 
     #[test]
     fn pinned_home_icons_survive_menu_changes_and_reset_on_request() {
         let root = player_root().unwrap();
         assert!(root.starts_with(Path::new(env!("CARGO_MANIFEST_DIR")).join("build")));
-        for app in intro_style::APPS {
+        for app in icon_style::THEMED_APPS {
             let folder = player_path(app).unwrap().parent().unwrap().to_owned();
             std::fs::create_dir_all(&folder).unwrap();
             let path = folder.join(match app {
                 PhoneApp::Digamma => "preferences.bin",
                 PhoneApp::Plexify => "settings.txt",
                 PhoneApp::PlexVideo => "prefs.bin",
-                PhoneApp::None => unreachable!(),
+                PhoneApp::GameShark | PhoneApp::None => unreachable!(),
             });
             let sidecar = folder.join("icon.bin");
             assert!(!path.exists() && !sidecar.exists());
-            let mut players = Players::default();
+            let mut players = Players {
+                games: Some(idle_player), music: Some(idle_player), video: Some(idle_player),
+                ..Players::default()
+            };
             for (menu, choice, expected) in [(5u8, 3, 2), (6, 3, 2), (6, 0, 6)] {
                 match app {
                     PhoneApp::Digamma => {
@@ -496,59 +424,19 @@ mod tests {
                     }
                     PhoneApp::Plexify => std::fs::write(&path, format!("Plexify-PC 1\n{menu} 1 50 0 0 {choice}\n")).unwrap(),
                     PhoneApp::PlexVideo => std::fs::write(&path, [1,50,menu,choice]).unwrap(),
-                    PhoneApp::None => unreachable!(),
+                    PhoneApp::GameShark | PhoneApp::None => unreachable!(),
                 }
                 screen::open_app(app);
                 players.tick(Instant::now(), Some(screen::session()));
-                assert_eq!(intro_style::selected(app), expected);
-                assert!(screen::frame_matches(&intro_style::frame(app, menu as usize).unwrap()));
+                assert_eq!(icon_style::selected(app), expected);
+                assert!(screen::frame_matches(&[]));
                 screen::open_app(PhoneApp::None);
+                players.tick(Instant::now(), None);
             }
             if app == PhoneApp::Digamma { std::fs::remove_file(sidecar).unwrap(); }
             std::fs::remove_file(path).unwrap();
-            intro_style::refresh(app);
+            icon_style::refresh(app);
         }
-    }
-
-    #[test]
-    fn cancelled_media_intros_never_start_or_overwrite_the_next_app() {
-        unsafe extern "C" fn idle(_: i32, _: *mut *const u8) -> i32 { 0 }
-        let mut p = Players { music: Some(idle), video: Some(idle), ..Players::default() };
-        screen::open_app(PhoneApp::None);
-        for app in [PhoneApp::Plexify, PhoneApp::PlexVideo, PhoneApp::Plexify] {
-            screen::open_app(app);
-            let owner = screen::session();
-            let now = Instant::now();
-            p.tick(now, Some(owner));
-            let deadline = intro_deadline(&p);
-            assert!(deadline >= now + INTRO_TIME);
-            let art = intro_style::frame(app, intro_style::selected(app)).unwrap();
-            assert!(screen::frame_matches(&art));
-            p.tick(now, None);
-            p.tick(deadline - Duration::from_millis(1), Some(owner));
-            assert!(p.active.is_none());
-            assert_eq!(intro_deadline(&p), deadline);
-            assert!(screen::frame_matches(&art));
-        }
-        let stale = screen::session();
-        screen::open_app(PhoneApp::None);
-        p.tick(intro_deadline(&p), Some(stale));
-        assert!(p.active.is_none() && screen::frame_matches(&[]));
-    }
-
-    #[test]
-    fn failed_intro_goes_directly_to_player_without_retrying() {
-        let mut page = LaunchPage::default();
-        screen::open_app(PhoneApp::None);
-        screen::open_app(PhoneApp::Digamma);
-        let owner = screen::session();
-        let now = Instant::now();
-        assert!(page.ready(owner, now, || Err(windows::core::Error::from_hresult(
-            windows::Win32::Foundation::E_FAIL
-        ))));
-        assert!(page.ready(owner, now, || panic!("retried a failed intro")));
-        assert!(screen::frame_matches(&[]));
-        screen::open_app(PhoneApp::None);
     }
 
     #[test]
@@ -556,7 +444,7 @@ mod tests {
         unsafe extern "C" fn locked(_: i32, _: *mut *const u8) -> i32 { FRAME_PAD_LOCKED }
         unsafe extern "C" fn idle(_: i32, _: *mut *const u8) -> i32 { 0 }
         unsafe extern "C" fn unlocked(_: i32, _: *mut *const u8) -> i32 { 1 }
-        for app in [PhoneApp::Digamma, PhoneApp::Plexify, PhoneApp::PlexVideo] {
+        for app in [PhoneApp::Digamma, PhoneApp::Plexify, PhoneApp::PlexVideo, PhoneApp::GameShark] {
             screen::open_app(app);
             let owner = Some(screen::session());
             for hash in [0xde4d21cb, joaat_case(b"TEMP_EXIT_SCREEN"), joaat_lower(b"TEMP_EXIT_SCREEN")] {
@@ -580,7 +468,7 @@ mod tests {
         let mut sequence = vec![];
         let mut functions = std::collections::HashSet::new();
         let mut frames: Vec<Vec<u8>> = vec![];
-        for app in [PhoneApp::Plexify, PhoneApp::Digamma, PhoneApp::PlexVideo] {
+        for app in [PhoneApp::Plexify, PhoneApp::Digamma, PhoneApp::PlexVideo, PhoneApp::GameShark] {
             if !player_path(app).unwrap().is_file() { continue; }
             let update_fn = load_player(app).unwrap_or_else(|| panic!("failed to load {app:?}"));
             assert!(functions.insert(update_fn as usize));
@@ -601,14 +489,9 @@ mod tests {
         sequence.push(sequence[0]);
         for app in sequence {
             screen::open_app(app);
-            let opened = Instant::now();
-            p.tick(opened,Some(screen::session()));
-            let art = intro_style::frame(app, intro_style::current(app).menu).unwrap();
-            assert!(screen::frame_matches(&art));
-            assert!(p.active.is_none());
-            p.tick(intro_deadline(&p), Some(screen::session()));
-            assert!(!screen::frame_matches(&art));
-            assert!(!screen::frame_matches(&[]));
+            let owner = screen::session();
+            p.tick(Instant::now(), Some(owner));
+            assert_eq!(p.active.map(|(s,_)| s), Some(owner));
             assert_eq!(screen::active_app(), app);
             assert_eq!(pad_locked(), app != PhoneApp::Digamma);
             assert!(!screen::frame_matches(&[]));

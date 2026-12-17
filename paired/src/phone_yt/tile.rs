@@ -1,5 +1,5 @@
 //! Native app entries for the VODKA phone. SPDX-License-Identifier: GPL-3.0-only
-use super::super::intro_style;
+use super::super::icon_style;
 use super::{PhoneApp, STOCK_PHONE_APP_IDS, is_readable_ptr, joaat_lower};
 use std::ffi::{CStr, c_void};
 use std::sync::{OnceLock, atomic::AtomicUsize};
@@ -25,7 +25,7 @@ pub(super) struct Entry {
 
 impl Entry {
     fn style(&self) -> usize {
-        intro_style::selected(self.app)
+        icon_style::selected(self.app)
     }
 
     pub(super) fn selected(&self) -> &Icon {
@@ -50,20 +50,26 @@ fn catalog(present: impl Fn(PhoneApp) -> bool) -> Vec<Entry> {
         Entry {
             app: PhoneApp::Digamma, name: c"Digamma",
             id: joaat_lower(b"APP_DIGAMMA"), label: joaat_lower(b"CT_DIGAMMA"),
-            icons: icons(0x4447_414d_4d41_0001, &intro_style::DIGAMMA.icons),
+            icons: icons(0x4447_414d_4d41_0001, &icon_style::DIGAMMA.icons),
             rows: OnceLock::new(),
         },
         Entry {
             // Keep the original IDs so existing phone layouts survive the rename.
             app: PhoneApp::Plexify, name: c"Sixify",
             id: joaat_lower(b"APP_PLEXIFY"), label: joaat_lower(b"CT_PLEXIFY"),
-            icons: icons(0x504c_4558_4659_0001, &intro_style::SIXIFY.icons),
+            icons: icons(0x504c_4558_4659_0001, &icon_style::SIXIFY.icons),
             rows: OnceLock::new(),
         },
         Entry {
             app: PhoneApp::PlexVideo, name: c"Netsix",
             id: joaat_lower(b"APP_PLEXVIDEO"), label: joaat_lower(b"CT_PLEXVIDEO"),
-            icons: icons(0x504c_5856_4944_0001, &intro_style::NETSIX.icons),
+            icons: icons(0x504c_5856_4944_0001, &icon_style::NETSIX.icons),
+            rows: OnceLock::new(),
+        },
+        Entry {
+            app: PhoneApp::GameShark, name: c"GameShark",
+            id: joaat_lower(b"APP_IFRUIT_GAMESHARK"), label: joaat_lower(b"CT_IFRUIT_GAMESHARK"),
+            icons: icons(0x4741_4d45_5348_0001, &[include_bytes!("../../assets/gameshark.rgba")]),
             rows: OnceLock::new(),
         },
     ].into_iter().filter(|item| present(item.app)).collect()
@@ -471,19 +477,19 @@ mod tests {
 
     #[test]
     fn menu_styles_keep_one_app_and_rebind_both_home_lists() {
-        use crate::phone_yt::{intro_style, player};
+        use crate::phone_yt::{icon_style, player};
         let all = catalog(|_| true);
         let mut data = [1usize, 0xde4c1007, 0, 0x100];
         let mut row = [1usize, data.as_mut_ptr() as usize];
         unsafe { Tile::observe(&all, row.as_mut_ptr().cast()) };
         let mut visited = std::collections::HashSet::new();
-        for (target, app) in intro_style::APPS.into_iter().enumerate() {
+        for (target, app) in icon_style::THEMED_APPS.into_iter().enumerate() {
             let name = ["preferences.bin", "settings.txt", "prefs.bin"][target];
             let prefs = player::player_path(app).unwrap().with_file_name(name);
             assert!(prefs.starts_with(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("build")));
             std::fs::create_dir_all(prefs.parent().unwrap()).unwrap();
             assert!(!prefs.exists());
-            let default = intro_style::refresh(app);
+            let default = icon_style::refresh(app);
             let initial: Vec<_> = all.iter().map(|entry| entry.row().unwrap()).collect();
             let installed = entries().iter().any(|item| item.app == app);
             for style in [5, 6, 1, 7, 3, 4, 2, 0] {
@@ -491,10 +497,10 @@ mod tests {
                     PhoneApp::Digamma => vec![9, 0, 0, 0, 0, 0, style, 0, 0, 10],
                     PhoneApp::Plexify => format!("Plexify-PC 1\n{style} 1 50 0 0\n").into_bytes(),
                     PhoneApp::PlexVideo => vec![2, 45, style],
-                    PhoneApp::None => unreachable!(),
+                    PhoneApp::GameShark | PhoneApp::None => unreachable!(),
                 };
                 std::fs::write(&prefs, profile).unwrap();
-                assert_eq!(intro_style::refresh(app), style as usize);
+                assert_eq!(icon_style::refresh(app), style as usize);
                 let mut ids = Vec::new();
                 enumerate(&all, 10, |i, tile| {
                     let index = (i - 10) as usize;
@@ -506,7 +512,7 @@ mod tests {
                     ids.push(tile.data.texture);
                     0
                 });
-                assert_eq!(ids.len(), 3);
+                assert_eq!(ids.len(), all.len());
                 assert!(visited.insert(ids[target]));
                 assert_eq!(icon(ids[target]).is_some(), installed);
                 if installed {
@@ -517,7 +523,7 @@ mod tests {
                 }
             }
             std::fs::remove_file(prefs).unwrap();
-            assert_eq!(intro_style::refresh(app), default);
+            assert_eq!(icon_style::refresh(app), default);
             assert!(std::ptr::eq(all[target].row().unwrap(), initial[target]));
         }
         assert_eq!(visited.len(), 24);
@@ -526,7 +532,7 @@ mod tests {
     #[test]
     fn optional_entries_and_icons_are_independent() {
         let all = catalog(|_| true);
-        let [games, music, video] = all.as_slice() else { panic!("unexpected app catalog") };
+        let [games, music, video, gameshark] = all.as_slice() else { panic!("unexpected app catalog") };
         assert_eq!(games.id, 0xb9b873aa);
         assert_eq!(games.name, c"Digamma");
         assert_eq!(music.name, c"Sixify");
@@ -535,6 +541,12 @@ mod tests {
         assert_eq!(video.name, c"Netsix");
         assert_eq!(video.id, joaat_lower(b"APP_PLEXVIDEO"));
         assert_eq!(video.label, joaat_lower(b"CT_PLEXVIDEO"));
+        assert_eq!(gameshark.name, c"GameShark");
+        assert_eq!(gameshark.app, PhoneApp::GameShark);
+        assert_eq!(gameshark.icons.len(), 1);
+        assert_eq!(gameshark.style(), 0);
+        assert_eq!(gameshark.selected().pixels[3], 0);
+        assert_ne!(gameshark.selected().pixels[(128 * 256 + 128) * 4 + 3], 0);
         assert!(icon(0xcd6d915afe40b53a).is_none());
         for (index, item) in all.iter().enumerate() {
             for previous in &all[..index] {

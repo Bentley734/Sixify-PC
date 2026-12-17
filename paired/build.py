@@ -1,4 +1,4 @@
-"""Build one offline VODKA phone host for Digamma, Sixify and Netsix."""
+"""Build one offline VODKA phone host for Digamma, Sixify, Netsix and GameShark."""
 from argparse import ArgumentParser
 from itertools import combinations
 import os
@@ -13,6 +13,7 @@ MUSIC = HERE.parent / "build"
 DIGAMMA = HERE.parent.parent / "Digamma" / "build"
 PC = DIGAMMA / "pc"
 VIDEO = HERE.parent.parent / "PlexVideo-PC/build/mods/PlexVideo"
+GAMESHARK = HERE.parent.parent / "GameShark-PC/build/mods/GameShark"
 TRIPLE = "x86_64-pc-windows-msvc"
 
 
@@ -52,7 +53,7 @@ def build(test=False):
         env.pop("DIGAMMA_TEST_GPU", None)
         available = []
         for label, folder in [("Digamma", PC / "Digamma"), ("Sixify", MUSIC / "mods/Plexify"),
-                              ("Netsix", VIDEO)]:
+                              ("Netsix", VIDEO), ("GameShark", GAMESHARK)]:
             if (folder / "Player.dll").is_file():
                 available.append((label, folder))
             else:
@@ -67,7 +68,7 @@ def build(test=False):
                     env["PAIRED_TEST_ROOT"] = scratch
                     env["PAIRED_TEST_APPS"] = ",".join(label for label, _ in subset)
                     print(f"Testing {env['PAIRED_TEST_APPS']}", flush=True)
-                    # The intro preference test also runs without a Digamma DLL.
+                    # The icon preference test also runs without a Digamma DLL.
                     (Path(scratch) / "Digamma").mkdir()
                     for _, folder in subset:
                         dest = Path(scratch) / folder.name

@@ -1,4 +1,4 @@
-//! Native 3D phone blitter shared by Digamma, Sixify and Netsix.
+//! Native 3D phone blitter shared by Digamma, Sixify, Netsix and GameShark.
 //! Atomically switch frames on app changes, preserving the game's pipeline state.
 
 #![allow(dead_code)] // (kept as ported: the pad's X / Y actions, the phone-open state)
@@ -25,6 +25,7 @@ pub enum PhoneApp {
     Digamma = 1,
     Plexify = 2,
     PlexVideo = 3,
+    GameShark = 4,
 }
 
 impl PhoneApp {
@@ -33,6 +34,7 @@ impl PhoneApp {
             1 => Self::Digamma,
             2 => Self::Plexify,
             3 => Self::PlexVideo,
+            4 => Self::GameShark,
             _ => Self::None,
         }
     }

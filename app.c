@@ -844,7 +844,7 @@ __declspec(dllexport) void plexify_pointer(int x, int y, int action)
 }
 
 /* Both kinds of visible frame keep controller focus. The shared phone host
- * uses the second result to refresh only this app's saved icon and splash. */
+ * uses the second result to refresh only this app's saved icon. */
 enum { FRAME_PAD_LOCKED = 2, FRAME_PAD_LOCKED_STYLE_CHANGED = 4 };
 
 __declspec(dllexport) int plexify_update_v2(int show, const uint8_t **frame)

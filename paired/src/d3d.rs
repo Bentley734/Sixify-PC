@@ -8,9 +8,10 @@
 //! the list's own barrier. The layout is the one the barrier names, so it is
 //! exact whatever larp tracks.
 
+use std::collections::HashMap;
 use std::ffi::c_void;
 use std::mem::ManuallyDrop;
-use std::sync::OnceLock;
+use std::sync::{LazyLock, OnceLock, RwLock};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use windows::Win32::Graphics::Direct3D::D3D_FEATURE_LEVEL;
@@ -30,37 +31,48 @@ static REAL_CREATE: AtomicUsize = AtomicUsize::new(0);
 static REAL_CREATE_LIST: AtomicUsize = AtomicUsize::new(0);
 static REAL_CREATE_LIST1: AtomicUsize = AtomicUsize::new(0);
 
-/// A command list method table we patched, with the entries it had.
+/// Original entries for one command list method table.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Hooked {
-    table: AtomicUsize,
-    barrier: AtomicUsize,
-    resource_barrier: AtomicUsize,
+    barrier: usize,
+    resource_barrier: usize,
 }
 
-/// Lists can each have their own table (a layer in between): an open
-/// addressing set of tables, looked up without a lock.
-const MAX_TABLES: usize = 16384;
-static TABLES: [Hooked; MAX_TABLES] = [const {
-    Hooked { table: AtomicUsize::new(0), barrier: AtomicUsize::new(0), resource_barrier: AtomicUsize::new(0) }
-}; MAX_TABLES];
-static TABLE_COUNT: AtomicUsize = AtomicUsize::new(0);
-
-fn bucket(table: usize) -> usize {
-    (table >> 3).wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 50 & (MAX_TABLES - 1)
+// Some graphics layers use a different table per list. A fixed registry used
+// to stop covering new lists after 8,192 entries, leaving native phone frames
+// interleaved with app frames. Grow on demand and keep old lookups valid.
+// Shard reads across recording threads; never hold a lock across a D3D call.
+const SHARDS: usize = 64;
+struct TableCache {
+    shards: [RwLock<HashMap<usize, Hooked>>; SHARDS],
 }
 
-/// The slot holding `table`, or the empty slot where it would go.
-fn find(table: usize) -> Option<&'static Hooked> {
-    let mut i = bucket(table);
-    for _ in 0..MAX_TABLES {
-        let at = TABLES[i].table.load(Ordering::Acquire);
-        if at == table || at == 0 {
-            return Some(&TABLES[i]);
-        }
-        i = (i + 1) & (MAX_TABLES - 1);
+impl TableCache {
+    fn new() -> Self {
+        Self { shards: std::array::from_fn(|_| RwLock::new(HashMap::new())) }
     }
-    None
+
+    fn shard(&self, table: usize) -> &RwLock<HashMap<usize, Hooked>> {
+        let hash = (table >> 3).wrapping_mul(0x9E37_79B9_7F4A_7C15);
+        &self.shards[hash >> (usize::BITS - SHARDS.ilog2())]
+    }
+
+    fn get(&self, table: usize) -> Option<Hooked> {
+        self.shard(table).read().unwrap_or_else(|e| e.into_inner()).get(&table).copied()
+    }
+
+    fn record(&self, table: usize, entry: Hooked) {
+        self.shard(table).write().unwrap_or_else(|e| e.into_inner()).insert(table, entry);
+    }
+
+    #[cfg(test)]
+    fn has_enhanced(&self) -> bool {
+        self.shards.iter().any(|s| s.read().unwrap().values().any(|h| h.barrier != 0))
+    }
 }
+static TABLES: LazyLock<TableCache> = LazyLock::new(TableCache::new);
+static TABLE_COUNT: AtomicUsize = AtomicUsize::new(0);
+static TABLE_CONFLICTS: AtomicUsize = AtomicUsize::new(0);
 static PATCHING: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 type CreateDevice = unsafe extern "system" fn(*mut c_void, D3D_FEATURE_LEVEL, *const GUID, *mut *mut c_void) -> HRESULT;
@@ -88,9 +100,7 @@ type CreateList1Fn = unsafe extern "system" fn(
 fn reals(list: *mut c_void) -> (usize, usize) {
     // SAFETY: a COM object's first word is its method table.
     let table = unsafe { *(list as *const usize) };
-    find(table)
-        .filter(|h| h.table.load(Ordering::Acquire) == table)
-        .map_or((0, 0), |h| (h.barrier.load(Ordering::Acquire), h.resource_barrier.load(Ordering::Acquire)))
+    TABLES.get(table).map_or((0, 0), |h| (h.barrier, h.resource_barrier))
 }
 
 /// Points `larp.exe`'s `D3D12CreateDevice` at ours.
@@ -242,24 +252,29 @@ unsafe fn patch_table(list: &ID3D12GraphicsCommandList, how: &str) {
     // SAFETY: a COM object's first word is its method table.
     let table = unsafe { *(list.as_raw() as *const usize) };
     let _one = PATCHING.lock().unwrap_or_else(|e| e.into_inner());
-    let Some(slot) = find(table) else { return };
+    let previous = TABLES.get(table);
     // The Agility SDK can reuse a released list's address with fresh entries.
     // Reuse the same cache slot only for a new instance of the same driver table.
-    let recycled = slot.table.load(Ordering::Acquire) == table;
+    let recycled = previous.is_some();
     let n = TABLE_COUNT.load(Ordering::Acquire);
-    if !recycled && n >= MAX_TABLES / 2 {
-        return;
-    }
-    if recycled && list.vtable().ResourceBarrier as usize != slot.resource_barrier.load(Ordering::Acquire) {
-        return;
+    if let Some(p) = previous {
+        let current = list.vtable().ResourceBarrier as usize;
+        if current == resource_barrier as *const () as usize { return; }
+        if current != p.resource_barrier {
+            TABLE_CONFLICTS.fetch_add(1, Ordering::Relaxed);
+            return;
+        }
     }
     // The newest interface must be the same object (one table), or the
     // entries past the first interface are not in this table.
     let has_barrier = list.cast::<ID3D12GraphicsCommandList7>().is_ok_and(|l| l.as_raw() == list.as_raw());
-    if recycled && has_barrier {
+    if let Some(previous) = previous && has_barrier {
         // SAFETY: the supported list7 interface is the same object.
         let current = unsafe { &*(table as *const ID3D12GraphicsCommandList7_Vtbl) };
-        if current.Barrier as usize != slot.barrier.load(Ordering::Acquire) { return; }
+        if current.Barrier as usize != previous.barrier {
+            TABLE_CONFLICTS.fetch_add(1, Ordering::Relaxed);
+            return;
+        }
     }
     let size = if has_barrier {
         size_of::<ID3D12GraphicsCommandList7_Vtbl>()
@@ -274,13 +289,15 @@ unsafe fn patch_table(list: &ID3D12GraphicsCommandList, how: &str) {
             return;
         }
         let l0 = &mut *(table as *mut ID3D12GraphicsCommandList_Vtbl);
-        slot.resource_barrier.store(l0.ResourceBarrier as usize, Ordering::Release);
-        if has_barrier {
+        let resource_entry = l0.ResourceBarrier as usize;
+        let enhanced_entry = if has_barrier {
             let l7 = &*(table as *const ID3D12GraphicsCommandList7_Vtbl);
-            slot.barrier.store(l7.Barrier as usize, Ordering::Release);
+            l7.Barrier as usize
+        } else { 0 };
+        if !recycled {
+            TABLES.record(table, Hooked { barrier: enhanced_entry, resource_barrier: resource_entry });
+            TABLE_COUNT.store(n + 1, Ordering::Release);
         }
-        slot.table.store(table, Ordering::Release);
-        if !recycled { TABLE_COUNT.store(n + 1, Ordering::Release); }
         l0.ResourceBarrier = resource_barrier;
         if has_barrier {
             let l7 = &mut *(table as *mut ID3D12GraphicsCommandList7_Vtbl);
@@ -295,7 +312,6 @@ unsafe fn patch_table(list: &ID3D12GraphicsCommandList, how: &str) {
 
 // --- Texture scan (Ctrl+F12): which textures the frames use, for the TV ---
 
-use std::collections::HashMap;
 use std::sync::Mutex;
 use std::sync::atomic::AtomicU64;
 
@@ -473,7 +489,7 @@ unsafe extern "system" fn resource_barrier(list: *mut c_void, count: u32, barrie
     unsafe { real(list, count, barriers) }
 }
 
-/// Copies the web frame into `texture` when it is the phone screen: from the
+/// Copies the app frame into `texture` when it is the phone screen: from the
 /// render-target layout (or state) and back to it.
 unsafe fn fill(list: *mut c_void, texture: &ID3D12Resource, enhanced: bool) {
     // SAFETY: a live resource of the barrier.
@@ -586,6 +602,16 @@ unsafe fn fill(list: *mut c_void, texture: &ID3D12Resource, enhanced: bool) {
             real(list, 1, &back);
         }
     }
+    // Producer submissions stop on an idle page. Record a separate, sparse
+    // count of actual screen copies so the next session can distinguish them.
+    if phone {
+        static COPIES: AtomicUsize = AtomicUsize::new(0);
+        let n = COPIES.fetch_add(1, Ordering::Relaxed) + 1;
+        if n == 1 || n == 120 || n % 1024 == 0 {
+            diag_log(&format!("Phone copies recorded={n} list tables={} conflicts={}",
+                TABLE_COUNT.load(Ordering::Relaxed), TABLE_CONFLICTS.load(Ordering::Relaxed)));
+        }
+    }
 }
 
 #[cfg(test)]
@@ -598,6 +624,25 @@ mod tests {
 
     /// The tests share the process-wide device hook and screen state: one at a time.
     static SERIAL: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    #[test]
+    fn long_sessions_keep_old_and_new_list_entries_during_growth() {
+        let cache = TableCache::new();
+        let key = |i: usize| 0x10000 + i * 0x400;
+        let entry = |i: usize| Hooked { barrier: i * 2, resource_barrier: i * 2 + 1 };
+        for i in 0..8192 { cache.record(key(i), entry(i)); }
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                for i in 8192..65536 { cache.record(key(i), entry(i)); }
+            });
+            for i in 0..32768 {
+                let index = i % 8192;
+                assert_eq!(cache.get(key(index)), Some(entry(index)));
+            }
+        });
+        for i in 0..65536 { assert_eq!(cache.get(key(i)), Some(entry(i))); }
+        assert_eq!(cache.get(key(65536)), None);
+    }
 
     /// The whole path on WARP (no GPU): device through our hook, a phone-sized
     /// render target cleared to black, the list's barrier out of the render
@@ -620,7 +665,7 @@ mod tests {
             assert!(create_device(warp.as_raw(), D3D_FEATURE_LEVEL_11_0, &ID3D12Device::IID, &mut out).is_ok());
             let device = ID3D12Device::from_raw(out);
             assert!(TABLE_COUNT.load(Ordering::Acquire) > 0, "lists not hooked");
-            let enhanced = TABLES.iter().any(|h| h.barrier.load(Ordering::Acquire) != 0);
+            let enhanced = TABLES.has_enhanced();
             let mut caps = D3D12_FEATURE_DATA_D3D12_OPTIONS12::default();
             let supported = device.CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS12,
                 (&raw mut caps).cast(), size_of_val(&caps) as u32).is_ok() && caps.EnhancedBarriersSupported.as_bool();
@@ -635,14 +680,12 @@ mod tests {
             // Keep the first page and static menu up across complete rotations
             // of both upload rings. Then change the pixels on every game frame.
             let (w, h) = (864u32, 1536u32);
-            let vice_pink = crate::phone_yt::preview_intro(5);
-            let glass_dark = crate::phone_yt::preview_intro(3);
-            assert!(vice_pink != glass_dark);
+            let library = [0x81, 0x22, 0x43, 255].repeat((w*h) as usize);
             let menu = [0x0b, 0x46, 0xcf, 255].repeat((w*h) as usize);
             let music = [0x18, 0x96, 0xf4, 255].repeat((w*h) as usize);
             let mut game = [0xee, 0x74, 0x01, 255].repeat((w*h) as usize);
             let mut video = [0x48, 0xc1, 0xfd, 255].repeat((w*h) as usize);
-            let cases = [("intro", 6), ("menu", 12), ("game", 12), ("music", 2), ("video", 12),
+            let cases = [("library", 12), ("menu", 12), ("game", 12), ("music", 12), ("seasons", 12), ("video", 12),
                          ("reopen", 1), ("menu", 1), ("game", 1)]
                 .into_iter().flat_map(|(name, count)| (0..count).flat_map(move |step| [
                     (name, step, false, false), (name, step, false, true),
@@ -651,11 +694,11 @@ mod tests {
             for (name, step, use_enhanced, scaled) in cases {
                 if use_enhanced && !enhanced { continue; }
                 let app = if name == "music" { phone_screen::PhoneApp::Plexify }
-                          else if name == "video" { phone_screen::PhoneApp::PlexVideo }
+                          else if matches!(name, "seasons" | "video") { phone_screen::PhoneApp::PlexVideo }
                           else { phone_screen::PhoneApp::Digamma };
                 let skin = match name {
-                    "intro" => &vice_pink,
-                    "reopen" => &glass_dark,
+                    "library" | "reopen" => &library,
+                    "seasons" => &video,
                     "menu" => &menu,
                     "music" => &music,
                     "video" => {
@@ -827,7 +870,7 @@ mod tests {
             assert!(create_device(warp.as_raw(), D3D_FEATURE_LEVEL_11_0, &ID3D12Device::IID, &mut out).is_ok());
             let device = ID3D12Device::from_raw(out);
             assert!(TABLE_COUNT.load(Ordering::Acquire) > 0, "lists not hooked");
-            let enhanced = TABLES.iter().any(|h| h.barrier.load(Ordering::Acquire) != 0);
+            let enhanced = TABLES.has_enhanced();
             let mut caps = D3D12_FEATURE_DATA_D3D12_OPTIONS12::default();
             let supported = device.CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS12,
                 (&raw mut caps).cast(), size_of_val(&caps) as u32).is_ok() && caps.EnhancedBarriersSupported.as_bool();
